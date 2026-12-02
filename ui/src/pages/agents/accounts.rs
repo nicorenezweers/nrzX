@@ -3,7 +3,7 @@
 //! Status prüfen, Standard, Löschen. Darunter die Skills (Prompt-Bausteine für `$`).
 
 use super::data::{effort_label, reload_agents, reload_skills, use_agents, SKILLS};
-use super::icons::AgentIcon;
+use super::icons::{AgentIcon, OpenRouterIcon};
 use super::terminal::TerminalPane;
 use crate::api;
 use crate::components::common::*;
@@ -11,6 +11,7 @@ use crate::components::overlay::{confirm, toast_error, Ask, Modal};
 use crate::i18n::{tr, trf};
 use crate::Route;
 use dioxus::prelude::*;
+use nrzx_shared::AgentKind;
 use nrzx_shared::agents::{AccountUpdate, AgentAccount, AgentInfo, LoginSession, NewAccount, NewSkill, Skill, TerminalInput};
 
 /// Einstellungen → Agenten: Konten je Anbieter (mehrere Abos), Anmeldung, Schlüssel.
@@ -52,10 +53,31 @@ pub fn AccountsSettings() -> Element {
             match agents {
                 None => rsx! { Loading {} },
                 Some(list) => rsx! {
+                    if let Some(oc) = list.iter().find(|a| a.kind == AgentKind::Opencode).cloned() {
+                        OpenRouterSection {
+                            info: oc,
+                            on_add: move |a: AgentInfo| {
+                                add.set(Some(a));
+                                add_open.set(true);
+                            },
+                            on_login: move |acc: AgentAccount| start_login(acc),
+                            on_edit: move |(a, acc): (AgentInfo, AgentAccount)| {
+                                edit.set(Some((a, acc)));
+                                edit_open.set(true);
+                            },
+                        }
+                    }
                     for a in list {
                         AgentSection {
                             key: "{a.kind.key()}",
-                            info: a.clone(),
+                            // OpenRouter-Konten stehen im eigenen Bereich darüber.
+                            info: {
+                                let mut a = a.clone();
+                                if a.kind == AgentKind::Opencode {
+                                    a.accounts.retain(|x| x.auth_kind != "openrouter" && x.secret_env != "OPENROUTER_API_KEY");
+                                }
+                                a
+                            },
                             on_add: move |a: AgentInfo| {
                                 add.set(Some(a));
                                 add_open.set(true);
@@ -73,7 +95,7 @@ pub fn AccountsSettings() -> Element {
         }
         if let Some(a) = add() {
             AddAccount {
-                key: "{a.kind.key()}",
+                key: "{a.kind.key()}-{a.name}",
                 open: add_open,
                 info: a,
                 on_created: move |acc: AgentAccount| {
@@ -152,6 +174,62 @@ fn AgentSection(info: AgentInfo, on_add: EventHandler<AgentInfo>, on_login: Even
                     for acc in info.accounts.iter().cloned() {
                         AccountRow {
                             key: "{acc.id}",
+                            info: info.clone(),
+                            account: acc,
+                            on_login: on_login,
+                            on_edit: on_edit,
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// OpenCode-Angaben, eingeschränkt auf die Anmeldung mit OpenRouter – für „OpenRouter verbinden“.
+pub(super) fn openrouter_info(opencode: &AgentInfo) -> AgentInfo {
+    let mut info = opencode.clone();
+    info.name = "OpenRouter".into();
+    info.auth_kinds.retain(|a| a.key == "openrouter");
+    info.accounts.retain(|a| a.auth_kind == "openrouter" || a.secret_env == "OPENROUTER_API_KEY");
+    info
+}
+
+/// Eigener Bereich für OpenRouter: Schlüssel hinterlegen, danach stehen alle Modelle von
+/// openrouter.ai (mit Anbieter-Logo) in der Auswahl. Technisch ein OpenCode-Konto.
+#[component]
+fn OpenRouterSection(info: AgentInfo, on_add: EventHandler<AgentInfo>, on_login: EventHandler<AgentAccount>, on_edit: EventHandler<(AgentInfo, AgentAccount)>) -> Element {
+    let or = openrouter_info(&info);
+    if or.auth_kinds.is_empty() {
+        return rsx! {};
+    }
+    let add = or.clone();
+    rsx! {
+        section { class: "rounded-xl border bg-card text-card-foreground shadow-sm", style: "border-color:rgba(100,103,242,.45)",
+            div { class: "flex flex-wrap items-center gap-3 border-b px-5 py-4",
+                OpenRouterIcon { size: 22 }
+                div { class: "min-w-0 flex-1",
+                    h2 { class: "font-semibold leading-none", "OpenRouter" }
+                    p { class: "mt-1.5 text-sm text-muted-foreground",
+                        {tr("Alle Modelle von openrouter.ai (Claude, GPT, Gemini, Grok, Llama, DeepSeek, Qwen …) mit einem Schlüssel – läuft über OpenCode.")}
+                        if !info.installed {
+                            " "
+                            Link { to: Route::Settings { section: "tools".into() }, class: "underline", {tr("OpenCode installieren")} }
+                        }
+                    }
+                }
+                button { class: "{btn(BTN_PRIMARY)} {BTN_SM}", onclick: move |_| on_add.call(add.clone()),
+                    icons::Plus { class: "size-4" }
+                    {tr("OpenRouter verbinden")}
+                }
+            }
+            if or.accounts.is_empty() {
+                p { class: "px-5 py-4 text-sm text-muted-foreground", {tr("Noch kein OpenRouter-Schlüssel. Den Schlüssel gibt es auf openrouter.ai unter Settings → Keys.")} }
+            } else {
+                div { class: "divide-y",
+                    for acc in or.accounts.iter().cloned() {
+                        AccountRow {
+                            key: "or-{acc.id}",
                             info: info.clone(),
                             account: acc,
                             on_login: on_login,
@@ -294,7 +372,7 @@ pub(super) fn SignIn(open: Signal<bool>, info: AgentInfo) -> Element {
     };
     rsx! {
         AddAccount {
-            key: "{info.kind.key()}",
+            key: "{info.kind.key()}-{info.name}",
             open,
             info: info.clone(),
             on_created: move |acc: AgentAccount| {

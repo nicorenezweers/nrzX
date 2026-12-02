@@ -2,7 +2,7 @@ manifestVersion: 1
 id: nrz-nrzx
 category: developer
 name: nrzX
-version: "1.1.5"
+version: "1.1.6"
 tagline: Coding-Agenten im Browser, mit OpenRouter und nrzGit
 icon: https://git.zweers.ch/nicorenezweers/nrzStore/raw/branch/main/nrz-nrzx/icon.png
 port: 8412

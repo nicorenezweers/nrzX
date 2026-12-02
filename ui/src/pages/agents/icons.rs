@@ -89,3 +89,85 @@ pub fn AgentStack(kinds: Vec<AgentKind>, #[props(default = 18)] size: u32, #[pro
         }
     }
 }
+
+/// OpenRouter: eigenes, schlichtes Zeichen (verzweigende Route mit Pfeilspitzen).
+#[component]
+pub fn OpenRouterIcon(#[props(default = 16)] size: u32) -> Element {
+    rsx! {
+        svg { width: "{size}", height: "{size}", view_box: "0 0 24 24", class: "shrink-0", role: "img", "aria-label": "OpenRouter",
+            rect { x: "1.5", y: "1.5", width: "21", height: "21", rx: "6", fill: "#6467f2" }
+            path { d: "M5 12h3.2c2.3 0 2.9-4.6 5.3-4.6H18M8.2 12c2.3 0 2.9 4.6 5.3 4.6H18", fill: "none", stroke: "white", stroke_width: "1.9", stroke_linecap: "round", stroke_linejoin: "round" }
+            path { d: "M15.8 5.4 18 7.4l-2.2 2M15.8 14.6l2.2 2-2.2 2", fill: "none", stroke: "white", stroke_width: "1.9", stroke_linecap: "round", stroke_linejoin: "round" }
+        }
+    }
+}
+
+/// Anbieter eines Modells aus seiner ID (`openrouter/anthropic/claude…` → „anthropic“).
+pub fn model_provider(id: &str) -> Option<String> {
+    let rest = id.strip_prefix("openrouter/").unwrap_or(id);
+    let (provider, _) = rest.split_once('/')?;
+    let p = provider.trim_start_matches('~').to_lowercase();
+    (!p.is_empty()).then_some(p)
+}
+
+/// Icon zum Modell: Logo des Anbieters (Claude-Stern, OpenAI-Spirale, Gemini-Funke, Grok-X,
+/// sonst ein farbiges Kürzel); ohne erkennbaren Anbieter das Icon des Agenten.
+#[component]
+pub fn ModelIcon(id: String, kind: AgentKind, #[props(default = 16)] size: u32) -> Element {
+    let Some(p) = model_provider(&id) else {
+        return rsx! { AgentIcon { kind, size } };
+    };
+    let agent = match p.as_str() {
+        "anthropic" => Some(AgentKind::Claude),
+        "openai" => Some(AgentKind::Codex),
+        "google" => Some(AgentKind::Gemini),
+        "x-ai" | "xai" => Some(AgentKind::Grok),
+        "kilo" => Some(AgentKind::Kilo),
+        "opencode" => Some(AgentKind::Opencode),
+        _ => None,
+    };
+    if let Some(k) = agent {
+        return rsx! { AgentIcon { kind: k, size } };
+    }
+    if p == "openrouter" {
+        return rsx! { OpenRouterIcon { size } };
+    }
+    let (bg, text) = match p.as_str() {
+        "meta-llama" | "meta" => ("#0866ff", "M"),
+        "mistralai" | "mistral" => ("#fa520f", "M"),
+        "deepseek" => ("#4d6bfe", "D"),
+        "qwen" | "alibaba" => ("#615ced", "Q"),
+        "moonshotai" => ("#16191e", "K"),
+        "z-ai" | "zhipu" | "thudm" => ("#2d2d2d", "Z"),
+        "cohere" => ("#39594d", "C"),
+        "perplexity" => ("#20808d", "P"),
+        "amazon" => ("#ff9900", "A"),
+        "microsoft" => ("#00a4ef", "M"),
+        "nvidia" => ("#76b900", "N"),
+        "minimax" => ("#e2167e", "M"),
+        "baidu" => ("#2932e1", "B"),
+        "tencent" => ("#0052d9", "T"),
+        "bytedance" | "bytedance-seed" => ("#325ab4", "B"),
+        "inception" => ("#111827", "I"),
+        "nousresearch" => ("#7c3aed", "N"),
+        "liquid" => ("#0ea5e9", "L"),
+        "ai21" => ("#ec4899", "A"),
+        "inflection" => ("#10b981", "I"),
+        _ => {
+            // Feste Farbe je Anbieter, damit gleiche Anbieter gleich aussehen.
+            const COLORS: [&str; 8] = ["#64748b", "#0d9488", "#7c3aed", "#db2777", "#ea580c", "#2563eb", "#16a34a", "#9333ea"];
+            let h = p.bytes().fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32));
+            (COLORS[(h as usize) % COLORS.len()], "")
+        }
+    };
+    let letter = if text.is_empty() { p.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default() } else { text.to_string() };
+    let font = size as f64 * 0.62;
+    rsx! {
+        span {
+            class: "grid shrink-0 place-items-center rounded-[5px] font-semibold leading-none text-white",
+            style: "width:{size}px;height:{size}px;background:{bg};font-size:{font:.1}px",
+            title: "{p}",
+            "{letter}"
+        }
+    }
+}

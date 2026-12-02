@@ -7,7 +7,7 @@ APP_DIR="${APP_DATA_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 # inside) and Rocket.toml live in the public nrzX repo on nrzGit on this device (tag below). On
 # first start and after updates they are fetched for this device's architecture into app/,
 # verified, and the container (pinned node:22-bookworm) starts them from there.
-RELEASE="umbrel-1.1.5"
+RELEASE="umbrel-1.1.6"
 BASE="http://localhost:8390/nicorenezweers/nrzX/raw/tag/${RELEASE}"
 
 case "$(uname -m)" in

@@ -5,7 +5,7 @@
 //! der Auswahl (Chat-Einstellungen), damit unten nur Anhängen, Auswahl und Senden bleiben.
 
 use super::data::{self, effort_label, use_agents, Selection, AGENTS, COMPOSER_DRAFT, SKILLS};
-use super::icons::AgentIcon;
+use super::icons::{model_provider, AgentIcon, ModelIcon, OpenRouterIcon};
 use crate::api;
 use crate::mic;
 use crate::components::common::*;
@@ -1370,12 +1370,27 @@ pub(crate) fn Picker(
         .cloned()
         .collect();
     let custom = (!q.is_empty() && !models.iter().any(|m| m.id.eq_ignore_ascii_case(query().trim()))).then(|| query().trim().to_string());
+    let or_count = models.iter().filter(|m| m.id.starts_with("openrouter/")).count();
     let can_list = matches!(sel.agent, AgentKind::Codex | AgentKind::Opencode | AgentKind::Kilo);
     let full = access == Some(true);
     let pick_model = {
         let sel = sel.clone();
+        let accounts = current.as_ref().map(|c| c.accounts.clone()).unwrap_or_default();
         move |id: String| {
             let mut s = sel.clone();
+            // OpenRouter-Modell: das Konto mit dem OpenRouter-Schlüssel nehmen, falls ein anderes gewählt ist.
+            if id.starts_with("openrouter/") {
+                let is_or = |a: &nrzx_shared::agents::AgentAccount| a.auth_kind == "openrouter" || a.secret_env == "OPENROUTER_API_KEY";
+                let cur = match s.account_id {
+                    Some(i) => accounts.iter().find(|a| a.id == i),
+                    None => accounts.first(),
+                };
+                if !cur.is_some_and(is_or) {
+                    if let Some(a) = accounts.iter().find(|a| is_or(a)) {
+                        s.account_id = Some(a.id);
+                    }
+                }
+            }
             s.model = id;
             onchange.call(s);
             query.set(String::new());
@@ -1395,7 +1410,7 @@ pub(crate) fn Picker(
                 class: "flex h-8 max-w-[18rem] items-center gap-1.5 rounded-full px-2.5 text-sm text-muted-foreground hover:bg-accent hover:text-foreground",
                 title: tr("Agent, Konto, Modell, Stufe und Zugriff"),
                 onclick: move |_| open.toggle(),
-                AgentIcon { kind: sel.agent, size: 16 }
+                ModelIcon { id: sel.model.clone(), kind: sel.agent, size: 16 }
                 span { class: "truncate", "{label}" }
                 // Eingeschaltete Optionen als kleine Zeichen (Voller Zugriff bewusst nicht – die Zeile bleibt ruhig)
                 if worktree.is_some_and(|w| w()) {
@@ -1525,6 +1540,28 @@ pub(crate) fn Picker(
                                         }
                                     }
                                 }
+                                if sel.agent == AgentKind::Opencode && q.is_empty() {
+                                    if or_count > 0 {
+                                        div { class: "flex items-center gap-2 px-2.5 pt-1.5 pb-1 text-[11px] font-medium text-muted-foreground",
+                                            OpenRouterIcon { size: 13 }
+                                            {trf("OpenRouter · {0} Modelle", &[&or_count.to_string()])}
+                                        }
+                                    } else if let Some(c) = current.clone() {
+                                        button {
+                                            class: "m-1 flex w-[calc(100%-0.5rem)] items-center gap-2 rounded-xl border border-white/[0.06] bg-foreground/[0.03] p-2.5 text-left text-[13px] hover:bg-accent",
+                                            onclick: {
+                                                let c = super::accounts::openrouter_info(&c);
+                                                move |_| start_sign_in(c.clone())
+                                            },
+                                            OpenRouterIcon { size: 18 }
+                                            span { class: "min-w-0 flex-1",
+                                                span { class: "block font-medium", {tr("OpenRouter verbinden")} }
+                                                span { class: "block text-xs text-muted-foreground", {tr("Alle Modelle von openrouter.ai mit einem Schlüssel")} }
+                                            }
+                                            icons::Plus { class: "size-4 shrink-0 text-muted-foreground" }
+                                        }
+                                    }
+                                }
                                 if q.is_empty() {
                                     button {
                                         class: row(sel.model.is_empty()),
@@ -1549,8 +1586,11 @@ pub(crate) fn Picker(
                                             let id = m.id.clone();
                                             move |_| pick_model(id.clone())
                                         },
-                                        AgentIcon { kind: sel.agent, size: 15 }
+                                        ModelIcon { id: m.id.clone(), kind: sel.agent, size: 15 }
                                         span { class: "min-w-0 flex-1 truncate", {tr(&m.label)} }
+                                        if let Some(p) = model_provider(&m.id).filter(|_| m.id.starts_with("openrouter/")) {
+                                            span { class: "hidden shrink-0 text-[11px] text-muted-foreground sm:inline", "{p}" }
+                                        }
                                         if m.id == sel.model {
                                             icons::Check { class: "size-4 shrink-0" }
                                         }
@@ -1718,7 +1758,7 @@ pub(crate) fn Picker(
                 }
             }
             if let Some(a) = sign_in() {
-                super::accounts::SignIn { key: "{a.kind.key()}", open: sign_in_open, info: a }
+                super::accounts::SignIn { key: "{a.kind.key()}-{a.name}", open: sign_in_open, info: a }
             }
         }
     }
