@@ -1,0 +1,62 @@
+manifestVersion: 1
+id: nrz-nrzx
+category: developer
+name: nrzX
+version: "1.1.5"
+tagline: Coding-Agenten im Browser, mit OpenRouter und nrzGit
+icon: https://git.zweers.ch/nicorenezweers/nrzStore/raw/branch/main/nrz-nrzx/icon.png
+port: 8412
+path: ""
+description: >-
+  nrzX startet Coding-Agenten auf deinem Umbrel und zeigt sie als ruhigen
+  Chat im Browser: Claude Code, Codex, Gemini CLI, OpenCode, Kilo Code und
+  Grok CLI. Komplett in Rust (Rocket, Dioxus/WebAssembly), im gleichen Grau
+  wie die anderen nrz-Apps.
+
+
+  ## Was die App kann
+
+  - **Mehrere Abos** - beliebig viele Konten je Agent, jedes mit eigenem
+  Home-Verzeichnis, z. B. zwei Claude-Code-Abos oder getrennte
+  OpenCode-Sitzungen.
+
+  - **OpenRouter** - unter Agenten ein OpenCode-Konto mit dem Schlüssel von
+  openrouter.ai anlegen. nrzX holt dann die vollständige Modellliste von
+  OpenRouter und zeigt alle Modelle durchsuchbar in der Auswahl.
+
+  - **Subagenten** - ein Agent startet weitere Agenten parallel, jeden im
+  eigenen Git-Worktree, und wartet auf sie.
+
+  - **nrzGit** - Projekte aus deinen Repositories; jeder Agent bekommt nrzGit
+  als MCP-Server und kann Repos anlegen, pushen, Pull Requests und Releases
+  erstellen, Images bauen und freie Ports waehlen.
+
+  - **Arbeitsbereich** - Worktree je Thread, Commit, Push, Pull Request,
+  Aenderungen mit Diff, Dateien, Terminal und Vorschau (Port 8413).
+
+
+  ## Erste Schritte
+
+  Erstes Konto anlegen (wird Administrator). In nrzGit unter Einstellungen ->
+  MCP ein Token erstellen und in nrzX unter Einstellungen -> nrzGit
+  einfuegen. Die Adresse http://nrz-git_app_1:8380 (intern im Umbrel-Netz)
+  ist schon eingetragen; fuer Links im Browser optional z. B.
+  http://umbrel.local:8390. Unter Werkzeuge die gewuenschten Agenten
+  installieren, unter Agenten Konten anlegen und anmelden. Fuer OpenRouter:
+  OpenCode-Konto mit Anmeldeart "OpenRouter (alle Modelle)" anlegen und den
+  Schluessel eintragen. Die Agenten arbeiten ohne Rueckfragen und haben
+  Zugriff auf Docker des Geraets.
+releaseNotes: >-
+  Erste Version: nrzX als eigene App im nrzStore, OpenRouter mit der
+  vollstaendigen Modellliste direkt in der Auswahl.
+developer: nrz
+website: https://git.zweers.ch/nicorenezweers/nrzX
+submitter: nrz
+submission: https://git.zweers.ch/nicorenezweers/nrzStore
+repo: https://git.zweers.ch/nicorenezweers/nrzX
+support: https://git.zweers.ch/nicorenezweers/nrzX/issues
+dependencies:
+  - nrz-git
+defaultUsername: ""
+defaultPassword: ""
+gallery: []

@@ -1,0 +1,7 @@
+{
+  "store": "nicorenezweers/nrzStore",
+  "app": "nrz-nrzx",
+  "tagPrefix": "umbrel-",
+  "package": "umbrel",
+  "releaseNotes": "Erste Version: nrzX als eigene App im nrzStore, OpenRouter mit der vollstaendigen Modellliste direkt in der Auswahl."
+}

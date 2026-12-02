@@ -70,7 +70,7 @@ pub struct AgentInfo {
 #[serde(rename_all = "camelCase")]
 pub struct ModelList {
     pub models: Vec<ModelOption>,
-    /// "cli" (vom Programm gelistet) | "builtin" (Vorschläge von nrzX)
+    /// "cli" (vom Programm gelistet) | "openrouter" (alle Modelle von OpenRouter) | "builtin" (Vorschläge von nrzX)
     pub source: String,
 }
 

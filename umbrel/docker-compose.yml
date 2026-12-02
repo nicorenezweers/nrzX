@@ -1,0 +1,61 @@
+version: "3.8"
+
+services:
+  # Injected by umbrelOS: publishes the web UI in the app proxy. nrzX has its own accounts
+  # (first account is administrator), so the umbrelOS login in front is turned off.
+  app_proxy:
+    environment:
+      APP_HOST: nrz-nrzx_app_1
+      APP_PORT: 8412
+      PROXY_AUTH_ADD: "false"
+    container_name: nrz-nrzx_app_proxy_1
+
+  app:
+    # Pinned node:22-bookworm (multi-arch manifest): Node/npm for the agent CLIs (Claude Code,
+    # Codex, Gemini CLI, OpenCode, Kilo Code, Grok CLI – nrzX installs them under /data/tools),
+    # git, curl and compilers for the agents' projects. nrzX itself is not an image:
+    # hooks/pre-start downloads the program for this device's architecture from the nrzX repo
+    # on nrzGit (tag umbrel-<version>) to ${APP_DATA_DIR}/app – no registry login.
+    image: node:22-bookworm@sha256:18a6d90fd60542269850c80ca03b29b1d9b14d6b221ac7ee8e35b0d33ef904bd
+    container_name: nrz-nrzx_app_1
+    restart: unless-stopped
+    init: true
+    # Runs as root (no user:): the agents work like in a cloud environment, install tools and
+    # talk to the host's Docker – same model as nrzCode.
+    working_dir: /app
+    command: ["/app/nrzx"]
+    stop_grace_period: 20s
+    ports:
+      # Preview of servers the agents start. Own port instead of the app proxy so pages with
+      # absolute paths and WebSockets work; access only with a preview token from nrzX.
+      - "8413:8413/tcp"
+    environment:
+      - TZ=Europe/Zurich
+      - NRZX_CONFIG=/app/Rocket.toml
+      - NRZX_DATA_DIR=/data
+      - NRZX_ADDRESS=0.0.0.0
+      - NRZX_PORT=8412
+      - NRZX_PREVIEW_PORT=8413
+      # nrzGit in the Umbrel network (Docker name) – prefilled in Settings → nrzGit.
+      - NRZX_NRZGIT_URL=http://nrz-git_app_1:8380
+      - NRZX_LOG=info,rocket::server=warn,rocket::launch::_=warn,rocket::shield=warn
+      # Forces a fresh container per release.
+      - APP_VERSION=${APP_VERSION}
+    volumes:
+      - ${APP_DATA_DIR}/app:/app:ro
+      # Database, agent accounts (own home each), workspaces, installed CLIs.
+      - ${APP_DATA_DIR}/data:/data
+      # Host Docker (intentional): agents build images and push them to nrzGit's registry.
+      # An agent therefore has full rights on the device – only give nrzX to trusted people.
+      - /var/run/docker.sock:/var/run/docker.sock
+    healthcheck:
+      test: ["CMD", "/app/nrzx", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"

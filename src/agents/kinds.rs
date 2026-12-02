@@ -175,6 +175,12 @@ pub static SPECS: [Spec; 6] = [
                 hint: "„opencode auth login“: Anbieter wählen (z. B. Claude-Abo, ChatGPT, OpenCode Zen) und anmelden.",
             },
             AuthSpec {
+                key: "openrouter",
+                label: "OpenRouter (alle Modelle)",
+                env_vars: &["OPENROUTER_API_KEY"],
+                hint: "Schlüssel von openrouter.ai (Settings → Keys). nrzX holt dann die vollständige Modellliste von OpenRouter und zeigt sie in der Auswahl.",
+            },
+            AuthSpec {
                 key: "api_key",
                 label: "API-Schlüssel eines Anbieters",
                 env_vars: PROVIDER_KEYS,
@@ -287,12 +293,22 @@ impl Spec {
 #[get("/agents")]
 async fn list(state: &State<AppState>, user: CurrentUser) -> AppResult<Json<Vec<AgentInfo>>> {
     let all = accounts::list_for(state, user.id()).await?;
+    // Ein OpenCode-Konto mit OpenRouter: die vollständige Modellliste des Anbieters statt der Vorschläge.
+    let openrouter_models = match accounts::openrouter_for(state, user.id()).await? {
+        Some(acc) => super::openrouter::models(&acc.secret).await,
+        None => Vec::new(),
+    };
     let mut out = Vec::new();
     for s in SPECS.iter() {
         let bin = tools::find_agent(state, s.kind);
         let version = match &bin {
             Some((p, _)) => tools::version_of(state, p).await,
             None => String::new(),
+        };
+        let models = if s.kind == AgentKind::Opencode && !openrouter_models.is_empty() {
+            openrouter_models.clone()
+        } else {
+            s.builtin_models()
         };
         out.push(AgentInfo {
             kind: s.kind,
@@ -302,7 +318,7 @@ async fn list(state: &State<AppState>, user: CurrentUser) -> AppResult<Json<Vec<
             installed: bin.is_some(),
             version,
             bin_path: bin.map(|(p, _)| p.to_string_lossy().into_owned()).unwrap_or_default(),
-            models: s.builtin_models(),
+            models,
             efforts: s.efforts.iter().map(|e| e.to_string()).collect(),
             auth_kinds: s.auth_infos(),
             login_command: s.login_command.into(),
@@ -328,6 +344,17 @@ async fn models(state: &State<AppState>, user: CurrentUser, kind: &str, account:
         Some(id) => Some(accounts::get_row(state, user.id(), id).await?),
         None => accounts::default_for(state, user.id(), kind).await?,
     };
+    // OpenRouter: alle Modelle direkt vom Anbieter, mit `openrouter/`-Präfix für OpenCode.
+    if kind == AgentKind::Opencode {
+        if let Some(acc) = &acc {
+            if accounts::uses_openrouter(acc) {
+                let list = super::openrouter::models(&acc.secret).await;
+                if !list.is_empty() {
+                    return Ok(Json(ModelList { models: list, source: "openrouter".into() }));
+                }
+            }
+        }
+    }
     let args: &[&str] = match kind {
         AgentKind::Codex => &["debug", "models"],
         AgentKind::Opencode | AgentKind::Kilo | AgentKind::Grok => &["models"],

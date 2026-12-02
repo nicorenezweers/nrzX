@@ -35,6 +35,7 @@ pub mod kinds;
 pub mod mcp;
 pub mod messages;
 pub mod notes;
+pub mod openrouter;
 pub mod parse;
 pub mod questions;
 pub mod queue;
