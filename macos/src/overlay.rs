@@ -188,6 +188,29 @@ pub const WIN_SCRIPT: &str = r#"
 })();
 "#;
 
+/// Hauptfenster und Einstellungen unter Linux (Omarchy/Hyprland): keine Titelleiste und kein Menü
+/// – der Fenstermanager verschiebt, kachelt und schliesst. Tastenkürzel des fehlenden Menüs:
+/// Strg+Q beendet, Strg+, öffnet die Einstellungen. Mitteilungen gehen über `notify-send`.
+pub const LINUX_SCRIPT: &str = r#"
+(function () {
+  if (window.__nrzLinux) return;
+  window.__nrzLinux = true;
+  function send(m) { try { window.ipc.postMessage(m); } catch (e) {} }
+  window.addEventListener('keydown', function (e) {
+    if (!e.ctrlKey || e.altKey || e.metaKey) return;
+    var k = (e.key || '').toLowerCase();
+    if (k === 'q' && !e.shiftKey) { e.preventDefault(); send('app:quit'); }
+    else if (k === ',' && !e.shiftKey) {
+      e.preventDefault();
+      if (window.__nrzOpenSettings) window.__nrzOpenSettings(); else send('settings:open');
+    }
+  }, true);
+  window.__nrzNative = {
+    notify: function (title, body) { send('notify:' + JSON.stringify({ title: String(title || ''), body: String(body || '') })); }
+  };
+})();
+"#;
+
 /// Hauptfenster auf allen Systemen: soll sich wie eine native App anfühlen, nicht wie eine
 /// Webseite – nichts ziehbar (Bilder, Symbole, Links), kein Browser-Kontextmenü (Neu laden,
 /// Zurück; nur Eingabefelder behalten Kopieren/Einfügen), kein Neuladen oder Vor/Zurück per

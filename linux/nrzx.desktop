@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=nrzX
+GenericName=Coding Agents
+GenericName[de]=Coding-Agenten
+Comment=Cockpit for AI coding agents, connected to nrzGit
+Comment[de]=Cockpit für KI-Coding-Agenten, verbunden mit nrzGit
+Exec=nrzx
+Icon=nrzx
+Terminal=false
+Categories=Development;IDE;
+Keywords=AI;Agent;Claude;Codex;Gemini;Git;
+StartupWMClass=nrzx
+StartupNotify=true

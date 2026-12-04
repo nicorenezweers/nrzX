@@ -12,6 +12,9 @@
 //! beim Start und danach alle paar Stunden die Release-Liste ab, meldet eine neuere Version
 //! (Hinweis mit Knopf im Fenster und Eintrag im Menü), lädt die DMG, prüft die Prüfsumme,
 //! ersetzt das Programm-Bundle und startet neu.
+//!
+//! Linux (Omarchy): Die App ist ein Arch-Paket unter `/usr/bin` – Updates kommen über das Paket
+//! (`linux/bin/install`), die App sucht selbst keine ([`ENABLED`] ist `false`).
 
 use futures::StreamExt;
 use semver::Version;
@@ -31,6 +34,8 @@ pub const TAG_PREFIX: &str = "macos-";
 pub const TAG_PREFIX: &str = "windows-";
 /// Endung der Datei im Release.
 const ASSET_EXT: &str = if cfg!(target_os = "macos") { ".dmg" } else { ".exe" };
+/// Sucht die App selbst nach Updates? Unter Linux nicht – dort aktualisiert das Paket.
+pub const ENABLED: bool = !cfg!(target_os = "linux");
 /// Abstand zwischen zwei automatischen Prüfungen.
 pub const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 
@@ -82,6 +87,10 @@ fn arch_tag() -> &'static str {
 
 /// Neueste veröffentlichte Version, wenn sie neuer als `current` ist.
 pub async fn check(current: &Version) -> Result<Option<Update>, String> {
+    if !ENABLED {
+        let _ = current;
+        return Err("Unter Linux kommen Updates über das Paket: im Ordner von nrzX linux/bin/install ausführen.".into());
+    }
     let api = repo_api();
     let http = client()?;
     let resp = http
@@ -224,6 +233,10 @@ fn cache_dir() -> PathBuf {
         return std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("nrzX").join("updates");
     }
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/tmp"));
+    if cfg!(target_os = "linux") {
+        let cache = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home.join(".cache"));
+        return cache.join("nrzX/updates");
+    }
     home.join("Library/Caches/nrzX/updates")
 }
 
@@ -238,14 +251,21 @@ pub fn current_bundle() -> Option<PathBuf> {
 /// Ergebnis der Installation.
 pub enum Installed {
     /// Bundle ersetzt – App neu starten.
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
     Replaced(PathBuf),
     /// Kein Bundle oder keine Schreibrechte: DMG im Finder geöffnet, der Benutzer zieht die App selbst.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     OpenedDmg(String),
 }
 
+/// Linux: nie aufgerufen (keine Updates aus der App, siehe [`ENABLED`]).
+#[cfg(target_os = "linux")]
+pub fn install(_file: &Path) -> Result<Installed, String> {
+    Err("Unter Linux kommen Updates über das Paket.".into())
+}
+
 /// Windows: laufendes Programm umbenennen, neue EXE an seine Stelle.
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
 pub fn install(file: &Path) -> Result<Installed, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let old = exe.with_extension("old.exe");
@@ -261,13 +281,14 @@ pub fn install(file: &Path) -> Result<Installed, String> {
 
 /// Windows: Rest eines Updates (umbenanntes altes Programm) wegräumen.
 pub fn cleanup() {
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
     if let Ok(exe) = std::env::current_exe() {
         let _ = std::fs::remove_file(exe.with_extension("old.exe"));
     }
 }
 
-/// Windows: neue Version starten; sie wartet, bis diese beendet ist (`--relaunched`).
+/// Windows (und Linux, dort ungenutzt): neue Version starten; sie wartet, bis diese beendet ist
+/// (`--relaunched`).
 #[cfg(not(target_os = "macos"))]
 pub fn relaunch_after_exit(exe: &Path) {
     let _ = Command::new(exe).arg("--relaunched").spawn();

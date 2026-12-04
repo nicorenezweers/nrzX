@@ -1,0 +1,39 @@
+# Maintainer: nicorenezweers
+# nrzX als Desktop-App für Omarchy (Arch Linux, x86_64 und aarch64): dieselbe App wie unter macOS
+# (macos/, tao + wry), unter Linux mit WebKitGTK. Baut den Checkout, in dem dieses PKGBUILD liegt,
+# damit linux/install lokale Änderungen mitnimmt.
+pkgname=nrzx
+pkgver=1.1.6
+pkgrel=1
+pkgdesc="nrzX – Cockpit für Coding-Agenten (Claude Code, Codex, Gemini, OpenCode …), verbunden mit nrzGit"
+arch=('x86_64' 'aarch64')
+url="https://admin.git.zweers.ch/nicorenezweers/nrzX"
+license=('AGPL-3.0-or-later')
+depends=('webkit2gtk-4.1' 'gtk3' 'libsoup3' 'glib2' 'cairo' 'gdk-pixbuf2' 'dbus' 'libnotify' 'xdg-utils' 'git')
+optdepends=('nodejs: Agenten-CLIs (Claude Code, Codex, Gemini …)'
+            'docker: Container für Agenten')
+makedepends=('rustup' 'dioxus-cli')
+options=('!lto' '!debug')
+
+pkgver() {
+  sed -n 's/^version = "\(.*\)"/\1/p' "$startdir/../macos/Cargo.toml" | head -1
+}
+
+build() {
+  cd "$startdir/.."
+  # Oberfläche (Dioxus → WebAssembly) nach ui/dist/public; sie wird ins Programm eingebettet
+  rustup target add wasm32-unknown-unknown
+  if [[ "$SKIP_UI" != 1 || ! -f ui/dist/public/index.html ]]; then
+    cargo xtask ui
+  fi
+  cd macos
+  export CARGO_TARGET_DIR="$srcdir/target"
+  cargo build --release --locked
+}
+
+package() {
+  install -Dm755 "$srcdir/target/release/nrzx-macos" "$pkgdir/usr/bin/nrzx"
+  install -Dm644 "$startdir/nrzx.desktop" "$pkgdir/usr/share/applications/nrzx.desktop"
+  install -Dm644 "$startdir/../static/icon.png" "$pkgdir/usr/share/icons/hicolor/256x256/apps/nrzx.png"
+  install -Dm644 "$startdir/../LICENSE" "$pkgdir/usr/share/licenses/nrzx/LICENSE"
+}

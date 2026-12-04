@@ -46,6 +46,13 @@ pub fn user_agent() -> String {
     let token = std::env::var("NRZX_DESKTOP_TOKEN").unwrap_or_default();
     let base = if cfg!(windows) {
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0"
+    } else if cfg!(target_os = "linux") {
+        // Ohne „Mac“ – die Oberfläche zeigt dann Strg statt ⌘
+        if cfg!(target_arch = "aarch64") {
+            "Mozilla/5.0 (X11; Linux aarch64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
+        } else {
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
+        }
     } else {
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
     };
@@ -68,6 +75,17 @@ fn full_name() -> String {
     if cfg!(windows) {
         return user_name();
     }
+    // Linux: GECOS-Feld aus `getent passwd` (Name vor dem ersten Komma), sonst der Anmeldename
+    if cfg!(target_os = "linux") {
+        let gecos = std::process::Command::new("getent")
+            .args(["passwd", &user_name()])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().split(':').nth(4).map(|g| g.split(',').next().unwrap_or("").trim().to_string()))
+            .unwrap_or_default();
+        return if gecos.is_empty() { user_name() } else { gecos };
+    }
     std::process::Command::new("/usr/bin/id")
         .arg("-F")
         .output()
@@ -85,6 +103,10 @@ pub fn data_dir() -> PathBuf {
         // %APPDATA%\nrzX
         return std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(home).join("nrzX");
     }
+    if cfg!(target_os = "linux") {
+        // $XDG_DATA_HOME/nrzX (~/.local/share/nrzX)
+        return xdg("XDG_DATA_HOME", ".local/share").join("nrzX");
+    }
     home().join("Library/Application Support/nrzX")
 }
 
@@ -94,7 +116,17 @@ pub fn log_dir() -> PathBuf {
         // %LOCALAPPDATA%\nrzX\Logs
         return std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(home).join("nrzX").join("Logs");
     }
+    if cfg!(target_os = "linux") {
+        // $XDG_STATE_HOME/nrzX/logs (~/.local/state/nrzX/logs)
+        return xdg("XDG_STATE_HOME", ".local/state").join("nrzX/logs");
+    }
     home().join("Library/Logs/nrzX")
+}
+
+/// XDG-Ordner: Variable, wenn absolut gesetzt, sonst `~/<fallback>`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn xdg(var: &str, fallback: &str) -> PathBuf {
+    std::env::var_os(var).map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home().join(fallback))
 }
 
 pub fn home() -> PathBuf {
@@ -228,7 +260,7 @@ fn login_path() -> String {
 #[cfg(not(windows))]
 fn login_path() -> String {
     let mut parts: Vec<String> = Vec::new();
-    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
+    let shell = std::env::var("SHELL").unwrap_or_else(|_| if cfg!(target_os = "linux") { "/bin/bash" } else { "/bin/zsh" }.into());
     if let Some(p) = shell_path(&shell) {
         parts.extend(p.split(':').map(str::to_string));
     }

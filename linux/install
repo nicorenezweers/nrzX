@@ -1,0 +1,7 @@
+#!/bin/bash
+# Baut das Arch-Paket aus diesem Checkout und installiert es – danach ist nrzX im
+# Omarchy-Starter (Super + Space). SKIP_UI=1 überspringt den Bau der Oberfläche, wenn
+# ui/dist/public schon da ist.
+set -e
+cd "$(dirname "$0")"
+makepkg -fsi "$@"

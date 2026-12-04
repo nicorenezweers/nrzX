@@ -19,3 +19,6 @@
 /ui/tailwind.css
 /mobile/ui/tailwind.css
 /xtask/target
+/linux/src
+/linux/pkg
+/linux/*.pkg.tar.*

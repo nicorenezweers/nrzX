@@ -23,7 +23,6 @@ mod overlay;
 #[cfg(target_os = "macos")]
 mod permissions;
 mod server;
-#[cfg(target_os = "macos")]
 mod updater;
 #[cfg(windows)]
 mod webview2_loader;
@@ -127,6 +126,8 @@ fn main() {
     // Umgebung (PATH, Ports, Datenordner, Desktop-Token) vor allen weiteren Threads setzen
     let ports = server::prepare_env();
 
+    // Linux: Die Wayland-App-ID ist der Programmname – das Paket installiert `/usr/bin/nrzx`,
+    // passend zu `nrzx.desktop` (Symbol im Starter und in Hyprland)
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
     {
@@ -163,6 +164,10 @@ fn main() {
         use tao::platform::windows::WindowBuilderExtWindows;
         builder.with_decorations(false).with_undecorated_shadow(true)
     };
+    // Linux (Omarchy/Hyprland): ohne GTK-Titelleiste, deckend – der Fenstermanager kachelt,
+    // verschiebt und schliesst (Super+W)
+    #[cfg(target_os = "linux")]
+    let builder = builder.with_decorations(false).with_transparent(false);
     let window = builder.build(&event_loop).expect("Fenster");
     #[cfg(target_os = "macos")]
     lights::install(&window, false);
@@ -207,9 +212,9 @@ fn main() {
         }
     }
 
-    // Updater: eigene kleine Laufzeit
+    // Updater: eigene kleine Laufzeit (Linux: Updates kommen über das Paket, keine Prüfung)
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("Tokio");
-    {
+    if updater::ENABLED {
         let p = proxy.clone();
         rt.spawn(async move {
             tokio::time::sleep(Duration::from_secs(5)).await;
@@ -247,8 +252,8 @@ fn main() {
             Event::NewEvents(StartCause::Init) => {
                 #[cfg(target_os = "macos")]
                 menu.init_for_nsapp();
-                // Windows: kein Menü
-                #[cfg(windows)]
+                // Windows und Linux: kein Menü (Linux: Strg+Q/Strg+, über `overlay::LINUX_SCRIPT`)
+                #[cfg(not(target_os = "macos"))]
                 let _ = &menu;
             }
             Event::Reopen { .. } => {
@@ -308,6 +313,7 @@ fn main() {
                 }
                 UserEvent::PageLoaded(id) => {
                     if id == main_id {
+                        #[cfg_attr(target_os = "linux", allow(unused_variables))]
                         if let Some((_w, wv)) = &main_window {
                             #[cfg(target_os = "macos")]
                             send_lights(_w, wv);
@@ -432,6 +438,8 @@ fn main() {
                         if let (Some((w, _)), Some(d)) = (&main_window, resize_direction(dir)) {
                             let _ = w.drag_resize_window(d);
                         }
+                    } else if msg == "app:quit" {
+                        quit(control_flow);
                     } else if msg == "update:check" {
                         let p = proxy.clone();
                         rt.spawn(async move {
@@ -578,6 +586,7 @@ fn build_webview(
     let builder = WebViewBuilder::new()
         .with_initialization_script_for_main_only(if ui && cfg!(target_os = "macos") { overlay::WINDOW_SCRIPT } else { "" }, true)
         .with_initialization_script_for_main_only(if ui && cfg!(windows) { overlay::WIN_SCRIPT } else { "" }, true)
+        .with_initialization_script_for_main_only(if ui && cfg!(target_os = "linux") { overlay::LINUX_SCRIPT } else { "" }, true)
         .with_initialization_script_for_main_only(if ui { overlay::NATIVE_SCRIPT } else { "" }, true)
         .with_initialization_script_for_main_only(if ui && glass { overlay::GLASS_SCRIPT } else { "" }, true)
         // Mit Milchglas durchsichtig – die Oberfläche tönt es nur
@@ -667,6 +676,15 @@ fn build_webview(
         Some(u) => builder.with_url(u),
         None => builder.with_html(overlay::loading_page(None)),
     };
+    // Linux: in die GTK-Box des Fensters (läuft unter Wayland und X11; `build` nur unter X11)
+    #[cfg(target_os = "linux")]
+    {
+        use tao::platform::unix::WindowExtUnix;
+        use wry::WebViewBuilderExtUnix;
+        let vbox = window.default_vbox().ok_or(wry::Error::MessageSender)?;
+        builder.build_gtk(vbox)
+    }
+    #[cfg(not(target_os = "linux"))]
     builder.build(window)
 }
 
@@ -719,6 +737,8 @@ fn open_settings_window(
             .with_title_hidden(true)
             .with_fullsize_content_view(true)
     };
+    #[cfg(target_os = "linux")]
+    let builder = builder.with_decorations(false).with_transparent(false);
     let window = builder.build(target).ok()?;
     // Ampel wie im Hauptfenster über eine (kompakte) Toolbar
     #[cfg(target_os = "macos")]
@@ -794,6 +814,7 @@ static GLASS: AtomicBool = AtomicBool::new(false);
 ///   deren Acryl ruckelt beim Ziehen und Vergrössern. Siehe [`glass`].
 ///
 /// `false`, wenn das System es nicht kann – dann zeichnet die Oberfläche deckend.
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 fn apply_glass(window: &Window) -> bool {
     #[cfg(target_os = "macos")]
     let result = match content_view(window) {
@@ -1005,7 +1026,14 @@ fn native_notify(title: &str, body: &str) {
             NSUserNotificationCenter::defaultUserNotificationCenter().deliverNotification(&n);
         }
     }
-    #[cfg(not(target_os = "macos"))]
+    // Linux: über den Mitteilungsdienst des Desktops (Omarchy: mako)
+    #[cfg(target_os = "linux")]
+    {
+        let title: String = title.chars().take(120).collect();
+        let body: String = body.chars().take(400).collect();
+        let _ = std::process::Command::new("notify-send").args(["-a", "nrzX", "-i", "nrzx", "--"]).arg(title).arg(body).spawn();
+    }
+    #[cfg(windows)]
     let _ = (title, body);
 }
 
@@ -1016,16 +1044,23 @@ fn open_external(target: &str) {
         // start "" <ziel> öffnet Adressen im Browser und Dateien/Ordner im Explorer
         let _ = std::process::Command::new("cmd").args(["/C", "start", ""]).arg(target).creation_flags(0x0800_0000).spawn();
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
     let _ = std::process::Command::new("/usr/bin/open").arg(target).spawn();
+    #[cfg(target_os = "linux")]
+    let _ = std::process::Command::new("xdg-open").arg(target).spawn();
 }
 
 /// Datei im Finder bzw. Explorer zeigen.
 fn reveal(path: &std::path::Path) {
     #[cfg(windows)]
     let _ = std::process::Command::new("explorer").arg(format!("/select,{}", path.display())).spawn();
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
     let _ = std::process::Command::new("/usr/bin/open").arg("-R").arg(path).spawn();
+    // Linux: Ordner der Datei im Dateimanager
+    #[cfg(target_os = "linux")]
+    if let Some(dir) = path.parent() {
+        let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
+    }
 }
 
 fn message(title: &str, text: &str, level: rfd::MessageLevel) {
