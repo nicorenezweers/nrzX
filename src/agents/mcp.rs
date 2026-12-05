@@ -324,6 +324,18 @@ pub fn tool_list() -> Value {
             }
         },
         {
+            "name": "cleanup",
+            "title": "Clean up what you created",
+            "description": "Keep the user's Mac clean. action \"scan\" (default) lists what this thread created and that can be removed: Docker containers/volumes/networks/images of this thread and regenerable build folders (target, node_modules, dist, .venv …) in your working folder. action \"clean\" removes them (targets: docker, artifacts). Call it with clean when a task is finished and you no longer need them.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["scan", "clean"]},
+                    "targets": {"type": "array", "items": {"type": "string", "enum": ["docker", "artifacts"]}}
+                }
+            }
+        },
+        {
             "name": "notify_user",
             "title": "Notify the user",
             "description": "Show the user a short notice (toast) and note it in the thread – for things they should know right away.",
@@ -380,6 +392,10 @@ async fn call(state: &AppState, auth: &RunAuth, name: &str, args: Value) -> Resu
                 let data = super::messages::jv(&SystemData::of("notice"));
                 super::messages::insert(state, thread.user_id, thread.id, Some(auth.run_id), "system", &text, &data).await?;
                 Ok(json!({"sent": true}))
+            }
+            "cleanup" => {
+                let dir = crate::workspace::thread_workdir(state, thread.id).await?;
+                super::cleanup::tool_call(state, thread.id, dir, &args).await
             }
             "ask_user" => Ok(Value::String(super::questions::ask(state, &thread, auth.run_id, &args).await?)),
             "nrzgit_find" | "nrzgit_call" => {

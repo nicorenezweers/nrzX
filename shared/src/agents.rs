@@ -910,3 +910,45 @@ mod tests {
         assert_eq!(rest, "- nur Stand");
     }
 }
+
+// ---------------------------------------------------------------------------------- Aufräumen
+
+/// Eine Gruppe von Dingen, die nrzX oder seine Agenten angelegt haben (`GET /api/v1/cleanup`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CleanupCategory {
+    /// "docker" | "artifacts" | "caches" | "tmp" | "attachments" | "orphans" | "models"
+    pub key: String,
+    pub label: String,
+    pub description: String,
+    /// Belegter Platz in Bytes (bei Docker: soweit bekannt)
+    pub bytes: u64,
+    /// Anzahl der Einträge
+    pub count: u64,
+    /// Einige Beispiele (Namen oder Pfade)
+    pub items: Vec<String>,
+}
+
+/// Bericht über alles Aufräumbare.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CleanupReport {
+    pub categories: Vec<CleanupCategory>,
+    pub docker_available: bool,
+}
+
+/// `POST /api/v1/cleanup`: diese Gruppen leeren.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CleanupRequest {
+    pub keys: Vec<String>,
+}
+
+/// Ergebnis: freigegebener Platz und der neue Stand.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CleanupResult {
+    pub freed_bytes: u64,
+    pub errors: Vec<String>,
+    pub report: CleanupReport,
+}

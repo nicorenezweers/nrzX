@@ -52,6 +52,7 @@ ports are taken.
 | `bots/<bot>` | working folder (“computer”) of a bot, shared by all its conversations |
 | `tools/` | agent CLIs installed by nrzX (`tools/npm`, npm prefix) |
 | `attachments/` | files attached in the composer |
+| `shims/docker` | Unix: first in the `PATH` of account processes; labels everything agents create with `docker run/create/build`, `volume create`, `network create` (`nrzx=1`, `nrzx.thread`). Each run also gets `COMPOSE_PROJECT_NAME=nrzx-t<thread>`. `agents/cleanup.rs` finds these (plus build folders, caches, tmp, orphans, models) and removes them: Settings → Speicher, `GET/POST /cleanup`, and the agent MCP tool `cleanup` (own thread only) |
 | `models/whisper-<size>/` | Whisper models for voice control (`config.json`, `tokenizer.json`, `model.safetensors` from `openai/whisper-<size>`), downloaded on demand |
 
 ## Conventions

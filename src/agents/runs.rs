@@ -458,6 +458,7 @@ impl Job {
             env::base(&state),
             accounts::env_for(&state, &acc),
             crate::workspace::agent_env(&state, t.user_id).await?,
+            super::cleanup::run_env(t.id),
             inv.env.clone(),
         ]);
         let mut cmd = crate::platform::command(&bin);
@@ -1409,6 +1410,10 @@ const SHIP_HINT: &str = "Ship finished code changes without being asked, unless 
     nrzStore on nrzGit, rules in its AGENT.md), update the store as well.\n";
 
 /// Systemhinweis – bewusst knapp, er steht in jedem Lauf im Kontext.
+const CLEAN_HINT: &str = "Keep the Mac clean: prefer small footprints (slim/alpine images, no needless dependencies, shared caches, one build at a time). \
+    Docker: use `docker compose` (project name is preset) or name things `nrzx-*`; use `--rm` for one-off containers and anonymous volumes over named ones unless data must persist; \
+    never leave containers, volumes or images behind. Delete scratch files, downloads and build outputs when done. When a task is finished call nrzx cleanup (action clean) to remove your Docker resources and build folders.\n";
+
 fn system_hint(t: &ThreadRow, workdir: &Path, mcp: &Mcp) -> String {
     let mut h = format!("You run inside nrzX (web UI for coding agents). cwd: {}", workdir.display());
     if !t.branch.is_empty() {
@@ -1439,6 +1444,7 @@ fn system_hint(t: &ThreadRow, workdir: &Path, mcp: &Mcp) -> String {
         if t.parent_id.is_none() {
             h.push_str(SHIP_HINT);
         }
+        h.push_str(CLEAN_HINT);
         h.push_str(&forge_hint(mcp));
     }
     h.push_str("Reply in the user's language.");

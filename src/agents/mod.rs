@@ -15,6 +15,7 @@
 //! * [`subagents`] und [`mcp`] – Subagenten, MCP-Server `POST /mcp`
 //! * [`terminals`] – PTY-Terminals
 //! * [`resume`] – nach einem Rate-Limit automatisch weitermachen
+//! * [`cleanup`] – alles Angelegte (Docker, Build-Ordner, Caches …) auflisten und leeren, `GET/POST /cleanup`
 //! * [`chains`] – KI-Ketten: bei einem Limit mit dem nächsten Konto weitermachen, `GET/PUT /chains`
 //! * [`bots`] – Bot-Modus: Bots mit Gedächtnis, Arbeitsordner und Routinen, `GET /bots`
 //! * [`research`] – Deep Research: recherchieren, Research Paper schreiben, darüber reden, `GET /threads/<id>/paper`
@@ -27,6 +28,7 @@ pub mod attachments;
 pub mod bots;
 pub mod btw;
 pub mod chains;
+pub mod cleanup;
 pub mod edits;
 pub mod env;
 pub mod files;
@@ -75,6 +77,7 @@ pub fn api_routes() -> Vec<Route> {
     r.extend(queue::routes());
     r.extend(bots::routes());
     r.extend(research::routes());
+    r.extend(cleanup::routes());
     r
 }
 

@@ -14,6 +14,7 @@ mod accounts;
 mod btw;
 mod chains;
 mod chat;
+mod cleanup;
 mod composer;
 pub(crate) mod data;
 mod icons;
@@ -29,5 +30,5 @@ mod vt;
 #[allow(unused_imports)]
 pub use self::{
     accounts::AccountsSettings, btw::{BtwPanel, BTW_OPEN}, chains::ChainsSettings, chat::{prefetch_messages, ChatView, PendingChat}, composer::Composer, icons::AgentIcon, lineage::Lineage, terminal::{TerminalPane, TerminalView},
-    tools::ToolsSettings, usage::{headline as usage_headline, level_color as usage_level_color, refresh_usage, reload_usage, tz_offset, UsageBoard, UsageSection, USAGE}, notes::NotesPanel, data::{duration, model_label, use_agents, AGENTS},
+    tools::ToolsSettings, cleanup::CleanupSettings, usage::{headline as usage_headline, level_color as usage_level_color, refresh_usage, reload_usage, tz_offset, UsageBoard, UsageSection, USAGE}, notes::NotesPanel, data::{duration, model_label, use_agents, AGENTS},
 };

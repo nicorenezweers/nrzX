@@ -149,8 +149,11 @@ pub fn env_for(state: &AppState, r: &AccountRow) -> Vec<(String, String)> {
     }
     // macOS: Im Konto-Home gibt es keinen Schlüsselbund. Schreibversuche dorthin scheitern still,
     // statt dass macOS „Schlüsselbund nicht gefunden“ zeigt (`security`-Ersatz vor dem System)
-    if let Some(dir) = crate::platform::keychain_shim_dir(&state.config.data_dir) {
-        env.push(("PATH".into(), super::env::path_var_with(state, &[dir])));
+    let shims: Vec<PathBuf> = [crate::platform::keychain_shim_dir(&state.config.data_dir), crate::platform::docker_shim_dir(&state.config.data_dir)].into_iter().flatten().collect();
+    if !shims.is_empty() {
+        env.push(("PATH".into(), super::env::path_var_with(state, &shims)));
+    }
+    if crate::platform::keychain_shim_dir(&state.config.data_dir).is_some() {
         // Gemini CLI: Anmeldungen in Dateien im Home statt Probe-Eintrag im Schlüsselbund
         env.push(("GEMINI_FORCE_FILE_STORAGE".into(), "true".into()));
     }

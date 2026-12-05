@@ -269,6 +269,74 @@ pub fn keychain_shim_dir(data_dir: &Path) -> Option<PathBuf> {
     }
 }
 
+/// `docker`-Ersatz: setzt bei `run`, `create`, `build`, `volume create` und `network create`
+/// die Markierung `nrzx=1` (und `nrzx.thread`), damit sich alles, was Agenten anlegen, finden
+/// und aufräumen lässt (`agents::cleanup`). Alles andere geht unverändert an das echte `docker`.
+#[cfg(unix)]
+const DOCKER_SHIM: &str = r#"#!/bin/sh
+# nrzX: Docker-Dinge von Agenten markieren
+self=$(cd "$(dirname "$0")" && pwd)
+real=
+IFS=:
+for d in $PATH; do
+  [ "$d" = "$self" ] && continue
+  [ -x "$d/docker" ] && { real="$d/docker"; break; }
+done
+unset IFS
+[ -n "$real" ] || { echo "docker: not found" >&2; exit 127; }
+sub=; sub2=; n=0
+for a in "$@"; do
+  case "$a" in -*) continue ;; esac
+  n=$((n+1))
+  [ $n = 1 ] && sub=$a
+  [ $n = 2 ] && { sub2=$a; break; }
+done
+mark=
+case "$sub" in
+  run|create|build) mark=$sub ;;
+  container|image|buildx) case "$sub2" in run|create|build) mark=$sub2 ;; esac ;;
+  volume|network) [ "$sub2" = create ] && mark=create ;;
+esac
+if [ -n "$mark" ]; then
+  # Die Markierung steht direkt hinter dem Unterbefehl
+  found=0; out=
+  for a in "$@"; do
+    if [ $found = 0 ] && [ "$a" = "$mark" ]; then
+      found=1
+      set -- "$@" "$a" --label nrzx=1 --label "nrzx.thread=${NRZX_THREAD:-0}"
+    else
+      set -- "$@" "$a"
+    fi
+    shift
+  done
+fi
+exec "$real" "$@"
+"#;
+
+/// Ordner mit dem `docker`-Ersatz für `PATH` der Konto-Prozesse (nur Unix); legt ihn an.
+pub fn docker_shim_dir(data_dir: &Path) -> Option<PathBuf> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = data_dir.join("shims");
+        let path = dir.join("docker");
+        if std::fs::read_to_string(&path).is_ok_and(|s| s == DOCKER_SHIM) {
+            return Some(dir);
+        }
+        std::fs::create_dir_all(&dir).ok()?;
+        let tmp = dir.join(format!(".docker-{}", std::process::id()));
+        std::fs::write(&tmp, DOCKER_SHIM).ok()?;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).ok()?;
+        std::fs::rename(&tmp, &path).ok()?;
+        Some(dir)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = data_dir;
+        None
+    }
+}
+
 /// `<dir>/security` schreiben (nur wenn er fehlt oder veraltet ist; atomar ersetzt).
 #[cfg(unix)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]

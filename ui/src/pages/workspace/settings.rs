@@ -22,7 +22,7 @@ pub fn Settings(section: String) -> Element {
     let Some(me) = ME.read().clone() else {
         return rsx! { div { class: "mx-auto max-w-xl p-6", Callout { text: tr("Bitte anmelden.") } } };
     };
-    let known = ["import", "profile", "usage", "nrzgit", "agents", "chains", "tools", "voice"];
+    let known = ["import", "profile", "usage", "nrzgit", "agents", "chains", "tools", "storage", "voice"];
     let section = if known.contains(&section.as_str()) { section } else { "import".to_string() };
     let entry = |key: &str, label: String, icon: Element| NavEntry { label, to: Route::Settings { section: key.to_string() }, active: section == key, icon };
     let entries = vec![
@@ -33,6 +33,7 @@ pub fn Settings(section: String) -> Element {
         entry("agents", tr("Agenten"), rsx! { icons::Bot {} }),
         entry("chains", tr("KI-Ketten"), rsx! { icons::Workflow {} }),
         entry("tools", tr("Werkzeuge"), rsx! { icons::Wrench {} }),
+        entry("storage", tr("Speicher"), rsx! { icons::Trash2 {} }),
         entry("voice", tr("Sprechen"), rsx! { icons::Mic {} }),
     ];
     let title = entries.iter().find(|e| e.active).map(|e| e.label.clone()).unwrap_or_default();
@@ -48,6 +49,7 @@ pub fn Settings(section: String) -> Element {
         "agents" => rsx! { crate::pages::agents::AccountsSettings {} },
         "chains" => rsx! { crate::pages::agents::ChainsSettings {} },
         "tools" => rsx! { crate::pages::agents::ToolsSettings {} },
+        "storage" => rsx! { crate::pages::agents::CleanupSettings {} },
         "voice" => rsx! { super::dieter::DieterSettings {} },
         "profile" => rsx! {
             ProfileSection { me: me.clone() }

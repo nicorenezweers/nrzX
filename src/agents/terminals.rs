@@ -327,6 +327,7 @@ async fn open(state: &State<AppState>, user: CurrentUser, body: Json<TerminalOpe
             }
         }
         lists.push(crate::workspace::agent_env(state, user.id()).await?);
+        lists.push(super::cleanup::run_env(t.id));
         (t.title.clone(), dir, env::merge(lists), Some(tid), t.account_id)
     } else if let Some(pid) = b.project_id {
         let name: Option<(String,)> = sqlx::query_as("SELECT name FROM projects WHERE id = ? AND user_id = ?").bind(pid).bind(user.id()).fetch_optional(&state.db).await?;
