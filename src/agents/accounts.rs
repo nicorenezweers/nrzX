@@ -124,6 +124,22 @@ pub async fn openrouter_for(state: &AppState, user_id: i64) -> AppResult<Option<
     Ok(rows.into_iter().find(uses_openrouter))
 }
 
+/// Nutzt das Konto MiniMax als Anbieter (Schlüssel landet in `MINIMAX_API_KEY`)?
+pub fn uses_minimax(r: &AccountRow) -> bool {
+    r.auth_kind != "login" && effective_env(r) == "MINIMAX_API_KEY"
+}
+
+/// Erstes OpenCode-Konto, das MiniMax nutzt – für die vollständige Modellliste in `/agents`.
+pub async fn minimax_for(state: &AppState, user_id: i64) -> AppResult<Option<AccountRow>> {
+    let rows: Vec<AccountRow> =
+        sqlx::query_as("SELECT * FROM agent_accounts WHERE user_id = ? AND kind = ? ORDER BY is_default DESC, id")
+            .bind(user_id)
+            .bind(AgentKind::Opencode.key())
+            .fetch_all(&state.db)
+            .await?;
+    Ok(rows.into_iter().find(uses_minimax))
+}
+
 /// Umgebung für Prozesse des Kontos: eigenes Home, XDG-Ordner, CLI-eigene Variablen und
 /// der Schlüssel bzw. das Token.
 pub fn env_for(state: &AppState, r: &AccountRow) -> Vec<(String, String)> {

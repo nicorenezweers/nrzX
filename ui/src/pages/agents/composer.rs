@@ -5,7 +5,7 @@
 //! der Auswahl (Chat-Einstellungen), damit unten nur Anhängen, Auswahl und Senden bleiben.
 
 use super::data::{self, effort_label, use_agents, Selection, AGENTS, COMPOSER_DRAFT, SKILLS};
-use super::icons::{model_provider, AgentIcon, ModelIcon, OpenRouterIcon};
+use super::icons::{model_provider, AgentIcon, MiniMaxIcon, ModelIcon, OpenRouterIcon};
 use crate::api;
 use crate::mic;
 use crate::components::common::*;
@@ -1371,6 +1371,7 @@ pub(crate) fn Picker(
         .collect();
     let custom = (!q.is_empty() && !models.iter().any(|m| m.id.eq_ignore_ascii_case(query().trim()))).then(|| query().trim().to_string());
     let or_count = models.iter().filter(|m| m.id.starts_with("openrouter/")).count();
+    let minimax_count = models.iter().filter(|m| m.id.starts_with("minimax/")).count();
     let can_list = matches!(sel.agent, AgentKind::Codex | AgentKind::Opencode | AgentKind::Kilo);
     let full = access == Some(true);
     let pick_model = {
@@ -1387,6 +1388,19 @@ pub(crate) fn Picker(
                 };
                 if !cur.is_some_and(is_or) {
                     if let Some(a) = accounts.iter().find(|a| is_or(a)) {
+                        s.account_id = Some(a.id);
+                    }
+                }
+            }
+            // MiniMax-Modell: das Konto mit dem MiniMax-Schlüssel nehmen, falls ein anderes gewählt ist.
+            if id.starts_with("minimax/") {
+                let is_mm = |a: &nrzx_shared::agents::AgentAccount| a.auth_kind == "minimax" || a.secret_env == "MINIMAX_API_KEY";
+                let cur = match s.account_id {
+                    Some(i) => accounts.iter().find(|a| a.id == i),
+                    None => accounts.first(),
+                };
+                if !cur.is_some_and(is_mm) {
+                    if let Some(a) = accounts.iter().find(|a| is_mm(a)) {
                         s.account_id = Some(a.id);
                     }
                 }
@@ -1561,6 +1575,26 @@ pub(crate) fn Picker(
                                             icons::Plus { class: "size-4 shrink-0 text-muted-foreground" }
                                         }
                                     }
+                                    if minimax_count > 0 {
+                                        div { class: "flex items-center gap-2 px-2.5 pt-1.5 pb-1 text-[11px] font-medium text-muted-foreground",
+                                            MiniMaxIcon { size: 13 }
+                                            {trf("MiniMax · {0} Modelle", &[&minimax_count.to_string()])}
+                                        }
+                                    } else if let Some(c) = current.clone() {
+                                        button {
+                                            class: "m-1 flex w-[calc(100%-0.5rem)] items-center gap-2 rounded-xl border border-white/[0.06] bg-foreground/[0.03] p-2.5 text-left text-[13px] hover:bg-accent",
+                                            onclick: {
+                                                let c = super::accounts::minimax_info(&c);
+                                                move |_| start_sign_in(c.clone())
+                                            },
+                                            MiniMaxIcon { size: 18 }
+                                            span { class: "min-w-0 flex-1",
+                                                span { class: "block font-medium", {tr("MiniMax verbinden")} }
+                                                span { class: "block text-xs text-muted-foreground", {tr("Alle Modelle der MiniMax-API mit einem Schlüssel")} }
+                                            }
+                                            icons::Plus { class: "size-4 shrink-0 text-muted-foreground" }
+                                        }
+                                    }
                                 }
                                 if q.is_empty() {
                                     button {
@@ -1588,7 +1622,7 @@ pub(crate) fn Picker(
                                         },
                                         ModelIcon { id: m.id.clone(), kind: sel.agent, size: 15 }
                                         span { class: "min-w-0 flex-1 truncate", {tr(&m.label)} }
-                                        if let Some(p) = model_provider(&m.id).filter(|_| m.id.starts_with("openrouter/")) {
+                                        if let Some(p) = model_provider(&m.id).filter(|_| m.id.starts_with("openrouter/") || m.id.starts_with("minimax/")) {
                                             span { class: "hidden shrink-0 text-[11px] text-muted-foreground sm:inline", "{p}" }
                                         }
                                         if m.id == sel.model {

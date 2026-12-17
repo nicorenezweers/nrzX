@@ -3,7 +3,7 @@
 //! Status prüfen, Standard, Löschen. Darunter die Skills (Prompt-Bausteine für `$`).
 
 use super::data::{effort_label, reload_agents, reload_skills, use_agents, SKILLS};
-use super::icons::{AgentIcon, OpenRouterIcon};
+use super::icons::{AgentIcon, MiniMaxIcon, OpenRouterIcon};
 use super::terminal::TerminalPane;
 use crate::api;
 use crate::components::common::*;
@@ -55,6 +55,18 @@ pub fn AccountsSettings() -> Element {
                 Some(list) => rsx! {
                     if let Some(oc) = list.iter().find(|a| a.kind == AgentKind::Opencode).cloned() {
                         OpenRouterSection {
+                            info: oc.clone(),
+                            on_add: move |a: AgentInfo| {
+                                add.set(Some(a));
+                                add_open.set(true);
+                            },
+                            on_login: move |acc: AgentAccount| start_login(acc),
+                            on_edit: move |(a, acc): (AgentInfo, AgentAccount)| {
+                                edit.set(Some((a, acc)));
+                                edit_open.set(true);
+                            },
+                        }
+                        MiniMaxSection {
                             info: oc,
                             on_add: move |a: AgentInfo| {
                                 add.set(Some(a));
@@ -74,7 +86,10 @@ pub fn AccountsSettings() -> Element {
                             info: {
                                 let mut a = a.clone();
                                 if a.kind == AgentKind::Opencode {
-                                    a.accounts.retain(|x| x.auth_kind != "openrouter" && x.secret_env != "OPENROUTER_API_KEY");
+                                    a.accounts.retain(|x| {
+                                        x.auth_kind != "openrouter" && x.secret_env != "OPENROUTER_API_KEY"
+                                            && x.auth_kind != "minimax" && x.secret_env != "MINIMAX_API_KEY"
+                                    });
                                 }
                                 a
                             },
@@ -193,6 +208,63 @@ pub(super) fn openrouter_info(opencode: &AgentInfo) -> AgentInfo {
     info.auth_kinds.retain(|a| a.key == "openrouter");
     info.accounts.retain(|a| a.auth_kind == "openrouter" || a.secret_env == "OPENROUTER_API_KEY");
     info
+}
+
+/// OpenCode-Angaben, eingeschränkt auf die Anmeldung mit MiniMax – für „MiniMax verbinden“.
+pub(super) fn minimax_info(opencode: &AgentInfo) -> AgentInfo {
+    let mut info = opencode.clone();
+    info.name = "MiniMax".into();
+    info.auth_kinds.retain(|a| a.key == "minimax");
+    info.accounts.retain(|a| a.auth_kind == "minimax" || a.secret_env == "MINIMAX_API_KEY");
+    info.models.retain(|m| m.id.starts_with("minimax/"));
+    info
+}
+
+/// Eigener Bereich für MiniMax: Schlüssel hinterlegen, danach stehen alle Modelle der
+/// MiniMax-API in der Auswahl. Technisch ein OpenCode-Konto.
+#[component]
+fn MiniMaxSection(info: AgentInfo, on_add: EventHandler<AgentInfo>, on_login: EventHandler<AgentAccount>, on_edit: EventHandler<(AgentInfo, AgentAccount)>) -> Element {
+    let mm = minimax_info(&info);
+    if mm.auth_kinds.is_empty() {
+        return rsx! {};
+    }
+    let add = mm.clone();
+    rsx! {
+        section { class: "rounded-xl border bg-card text-card-foreground shadow-sm", style: "border-color:rgba(226,22,126,.45)",
+            div { class: "flex flex-wrap items-center gap-3 border-b px-5 py-4",
+                MiniMaxIcon { size: 22 }
+                div { class: "min-w-0 flex-1",
+                    h2 { class: "font-semibold leading-none", "MiniMax" }
+                    p { class: "mt-1.5 text-sm text-muted-foreground",
+                        {tr("Alle Modelle der MiniMax-API (MiniMax M4, M3, M3.1 Flash …) mit einem Schlüssel – läuft über OpenCode.")}
+                        if !info.installed {
+                            " "
+                            Link { to: Route::Settings { section: "tools".into() }, class: "underline", {tr("OpenCode installieren")} }
+                        }
+                    }
+                }
+                button { class: "{btn(BTN_PRIMARY)} {BTN_SM}", onclick: move |_| on_add.call(add.clone()),
+                    icons::Plus { class: "size-4" }
+                    {tr("MiniMax verbinden")}
+                }
+            }
+            if mm.accounts.is_empty() {
+                p { class: "px-5 py-4 text-sm text-muted-foreground", {tr("Noch kein MiniMax-Schlüssel. Den Schlüssel gibt es auf platform.minimax.io unter API Keys.")} }
+            } else {
+                div { class: "divide-y",
+                    for acc in mm.accounts.iter().cloned() {
+                        AccountRow {
+                            key: "mm-{acc.id}",
+                            info: info.clone(),
+                            account: acc,
+                            on_login,
+                            on_edit,
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// Eigener Bereich für OpenRouter: Schlüssel hinterlegen, danach stehen alle Modelle von

@@ -102,6 +102,17 @@ pub fn OpenRouterIcon(#[props(default = 16)] size: u32) -> Element {
     }
 }
 
+/// MiniMax: eigenes, schlichtes Zeichen (M auf Magenta).
+#[component]
+pub fn MiniMaxIcon(#[props(default = 16)] size: u32) -> Element {
+    rsx! {
+        svg { width: "{size}", height: "{size}", view_box: "0 0 24 24", class: "shrink-0", role: "img", "aria-label": "MiniMax",
+            rect { x: "1.5", y: "1.5", width: "21", height: "21", rx: "6", fill: "#e2167e" }
+            path { d: "M6.5 17V8.5l5.5 5.2 5.5-5.2V17", fill: "none", stroke: "white", stroke_width: "2.1", stroke_linecap: "round", stroke_linejoin: "round" }
+        }
+    }
+}
+
 /// Anbieter eines Modells aus seiner ID (`openrouter/anthropic/claude…` → „anthropic“).
 pub fn model_provider(id: &str) -> Option<String> {
     let rest = id.strip_prefix("openrouter/").unwrap_or(id);
@@ -131,6 +142,9 @@ pub fn ModelIcon(id: String, kind: AgentKind, #[props(default = 16)] size: u32) 
     }
     if p == "openrouter" {
         return rsx! { OpenRouterIcon { size } };
+    }
+    if p == "minimax" {
+        return rsx! { MiniMaxIcon { size } };
     }
     let (bg, text) = match p.as_str() {
         "meta-llama" | "meta" => ("#0866ff", "M"),

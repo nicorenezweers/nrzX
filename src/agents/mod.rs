@@ -36,6 +36,7 @@ pub mod gitgateway;
 pub mod kinds;
 pub mod mcp;
 pub mod messages;
+pub mod minimax;
 pub mod notes;
 pub mod openrouter;
 pub mod parse;

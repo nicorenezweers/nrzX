@@ -2836,7 +2836,7 @@ dependencies = [
 
 [[package]]
 name = "nrzx"
-version = "1.1.7"
+version = "1.1.8"
 dependencies = [
  "ammonia",
  "argon2",
@@ -2877,7 +2877,7 @@ dependencies = [
 
 [[package]]
 name = "nrzx-macos"
-version = "1.1.7"
+version = "1.1.8"
 dependencies = [
  "block2",
  "futures",
