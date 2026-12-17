@@ -124,22 +124,6 @@ pub async fn openrouter_for(state: &AppState, user_id: i64) -> AppResult<Option<
     Ok(rows.into_iter().find(uses_openrouter))
 }
 
-/// Nutzt das Konto MiniMax als Anbieter (Schlüssel landet in `MINIMAX_API_KEY`)?
-pub fn uses_minimax(r: &AccountRow) -> bool {
-    r.auth_kind != "login" && effective_env(r) == "MINIMAX_API_KEY"
-}
-
-/// Erstes OpenCode-Konto, das MiniMax nutzt – für die vollständige Modellliste in `/agents`.
-pub async fn minimax_for(state: &AppState, user_id: i64) -> AppResult<Option<AccountRow>> {
-    let rows: Vec<AccountRow> =
-        sqlx::query_as("SELECT * FROM agent_accounts WHERE user_id = ? AND kind = ? ORDER BY is_default DESC, id")
-            .bind(user_id)
-            .bind(AgentKind::Opencode.key())
-            .fetch_all(&state.db)
-            .await?;
-    Ok(rows.into_iter().find(uses_minimax))
-}
-
 /// Umgebung für Prozesse des Kontos: eigenes Home, XDG-Ordner, CLI-eigene Variablen und
 /// der Schlüssel bzw. das Token.
 pub fn env_for(state: &AppState, r: &AccountRow) -> Vec<(String, String)> {
@@ -162,6 +146,18 @@ pub fn env_for(state: &AppState, r: &AccountRow) -> Vec<(String, String)> {
     if r.kind() == AgentKind::Grok {
         // Versionen verwaltet nrzX. Das offizielle CLI sucht den Schlüssel als XAI_API_KEY.
         env.push(("GROK_DISABLE_AUTOUPDATER".into(), "1".into()));
+    }
+    if r.kind() == AgentKind::Minimax {
+        // Eigener Datenordner im Konto-Home; keine Telemetrie.
+        env.push(("MINIMAX_DATA_DIR".into(), p(".minimax")));
+        env.push(("MCODE_DISABLE_TELEMETRY".into(), "1".into()));
+        env.push(("DO_NOT_TRACK".into(), "1".into()));
+        // API-Schlüssel und Quelle im Format der MiniMax-CLI hinterlegen (Anmeldung im CLI:
+        // nur einen früher von nrzX gesetzten Block entfernen, Token-Plan bleibt Vorgabe).
+        let dir = home.join(".minimax");
+        let _ = std::fs::create_dir_all(&dir);
+        let secret = if r.auth_kind == "login" { None } else { Some(r.secret.trim()).filter(|s| !s.is_empty()) };
+        sync_minimax_config(&dir.join("config.yaml"), secret);
     }
     // macOS: Im Konto-Home gibt es keinen Schlüsselbund. Schreibversuche dorthin scheitern still,
     // statt dass macOS „Schlüsselbund nicht gefunden“ zeigt (`security`-Ersatz vor dem System)
@@ -189,6 +185,106 @@ pub fn env_for(state: &AppState, r: &AccountRow) -> Vec<(String, String)> {
         }
     }
     env
+}
+
+/// Einstellungen, die nrzX in `config.yaml` der MiniMax-CLI verwaltet (API-Schlüssel und
+/// Quelle). Andere Zeilen des Kontos bleiben erhalten; ein früherer Block von nrzX wird ersetzt.
+pub(crate) fn minimax_config_text(base: &str, secret: Option<&str>) -> String {
+    const START: &str = "# nrzx:minimax-start";
+    const END: &str = "# nrzx:minimax-end";
+    let mut kept: Vec<&str> = Vec::new();
+    let mut in_block = false;
+    for line in base.lines() {
+        if line.trim() == START {
+            in_block = true;
+            continue;
+        }
+        if in_block {
+            if line.trim() == END {
+                in_block = false;
+            }
+            continue;
+        }
+        kept.push(line);
+    }
+    let Some(secret) = secret.filter(|s| !s.trim().is_empty()) else {
+        // Anmeldung im CLI (Token Plan): nur unseren Block entfernen
+        return kept.join("\n").trim_end().to_string();
+    };
+    // Eigene Top-Level-Schlüssel entfernen, damit sie nicht doppelt in der YAML stehen
+    let mut out: Vec<&str> = Vec::new();
+    let mut i = 0;
+    while i < kept.len() {
+        let line = kept[i];
+        let top = !line.is_empty() && !line.starts_with(' ') && !line.starts_with('\t') && !line.starts_with('#');
+        if top && (line.starts_with("minimaxModelSource:") || line.starts_with("minimax_api:")) {
+            let block = line.starts_with("minimax_api:");
+            i += 1;
+            if block {
+                while i < kept.len() {
+                    let next = kept[i];
+                    let indented = next.starts_with(' ') || next.starts_with('\t');
+                    if !indented && !next.trim().is_empty() && !next.starts_with('#') {
+                        break;
+                    }
+                    i += 1;
+                }
+            }
+            continue;
+        }
+        out.push(line);
+        i += 1;
+    }
+    let mut text = out.join("\n").trim_end().to_string();
+    if !text.is_empty() {
+        text.push_str("\n\n");
+    }
+    text.push_str(START);
+    text.push('\n');
+    text.push_str("minimaxModelSource: minimax_api_key\n");
+    text.push_str("minimax_api:\n  apiKey: ");
+    text.push_str(&serde_json::to_string(secret.trim()).unwrap_or_else(|_| "\"\"".into()));
+    text.push('\n');
+    text.push_str(END);
+    text.push('\n');
+    text
+}
+
+/// Konfiguration eines MiniMax-Kontos beim Anlegen/Ändern sofort aktualisieren, damit auch
+/// Terminals und ein direktes `mcode` im Konto den Schlüssel kennen.
+async fn sync_minimax_account(state: &AppState, r: &AccountRow) {
+    if r.kind() != AgentKind::Minimax {
+        return;
+    }
+    let dir = home(state, r.id).join(".minimax");
+    let _ = tokio::fs::create_dir_all(&dir).await;
+    let secret = if r.auth_kind == "login" { None } else { Some(r.secret.trim().to_string()).filter(|s| !s.is_empty()) };
+    let _ = tokio::task::spawn_blocking(move || sync_minimax_config(&dir.join("config.yaml"), secret.as_deref())).await;
+}
+
+/// `<home>/.minimax/config.yaml` mit den von nrzX verwalteten Zeilen aktualisieren (nur bei
+/// Änderung, über eine Zwischendatei, nur für den Besitzer lesbar).
+fn sync_minimax_config(path: &Path, secret: Option<&str>) {
+    let base = std::fs::read_to_string(path).unwrap_or_default();
+    let next = minimax_config_text(&base, secret);
+    if next == base || (base.is_empty() && next.is_empty()) {
+        return;
+    }
+    if let Some(p) = path.parent() {
+        let _ = std::fs::create_dir_all(p);
+    }
+    let tmp = path.with_extension("nrzx-tmp");
+    if std::fs::write(&tmp, &next).is_err() {
+        return;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+    }
+    if std::fs::rename(&tmp, path).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
 }
 
 /// Dateien mit den eigentlichen Anmeldedaten je CLI (Tokens, die sich erneuern).
@@ -359,7 +455,7 @@ async fn merge_json(path: &Path, f: impl FnOnce(&mut serde_json::Map<String, ser
 /// Home mit den üblichen Unterordnern anlegen.
 pub async fn ensure_home(state: &AppState, id: i64) -> AppResult<PathBuf> {
     let home = home(state, id);
-    for sub in [".config", ".local/share", ".local/state", ".cache", ".claude", ".codex", ".gemini", "AppData/Roaming", "AppData/Local"] {
+    for sub in [".config", ".local/share", ".local/state", ".cache", ".claude", ".codex", ".gemini", ".minimax", "AppData/Roaming", "AppData/Local"] {
         tokio::fs::create_dir_all(home.join(sub)).await?;
     }
     Ok(home)
@@ -493,6 +589,7 @@ async fn create(state: &State<AppState>, user: CurrentUser, body: Json<NewAccoun
     }
     ensure_home(state, id).await?;
     let row = get_row(state, user.id(), id).await?;
+    sync_minimax_account(state, &row).await;
     refresh_status(state, &row).await?;
     Ok(Json(json_of(state, id).await?))
 }
@@ -541,6 +638,7 @@ async fn update(state: &State<AppState>, user: CurrentUser, id: i64, body: Json<
     if b.is_default == Some(true) {
         set_default(state, user.id(), &r.kind, id).await?;
     }
+    sync_minimax_account(state, &r).await;
     if recheck {
         refresh_status(state, &r).await?;
     }
@@ -684,7 +782,32 @@ async fn probe(state: &AppState, r: &AccountRow) -> (String, String) {
             Ok(t) if grok_session_present(&t) => ok("Mit Grok angemeldet."),
             _ => needs_login("Nicht angemeldet."),
         },
+        AgentKind::Minimax => {
+            if minimax_logged_in(&home.join(".minimax")) {
+                ok("Mit MiniMax angemeldet.")
+            } else {
+                needs_login("Nicht angemeldet.")
+            }
+        }
     }
+}
+
+/// MiniMax-CLI: Anmeldung liegt in `<datenordner>/cli-auth/…` (Token-Plan-Konto).
+fn minimax_logged_in(dir: &Path) -> bool {
+    fn has_file(dir: &Path, depth: usize) -> bool {
+        let Ok(rd) = std::fs::read_dir(dir) else { return false };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_file() && e.metadata().map(|m| m.len() > 2).unwrap_or(false) {
+                return true;
+            }
+            if depth > 0 && p.is_dir() && has_file(&p, depth - 1) {
+                return true;
+            }
+        }
+        false
+    }
+    has_file(&dir.join("cli-auth"), 4)
 }
 
 /// `grok login` schreibt die Sitzung nach `~/.grok/auth.json` (Objekt, nicht leer).
@@ -718,6 +841,25 @@ mod tests {
         assert_eq!(super::secret_hint("sk-ant-api03-abcdefghijklmnop"), "sk-…mnop");
         assert_eq!(super::secret_hint("abcdefghijklmnopqrstuvwxyz"), "abc…wxyz");
         assert_eq!(super::secret_hint("short"), "…");
+    }
+
+    #[test]
+    fn minimax_config_haelt_schluessel_und_einstellungen() {
+        let base = "defaultModel: minimax/MiniMax-M4\npermissionMode: auto\n";
+        let out = super::minimax_config_text(base, Some("sk-key-123"));
+        assert!(out.contains("defaultModel: minimax/MiniMax-M4"));
+        assert!(out.contains("minimaxModelSource: minimax_api_key"));
+        assert!(out.contains("apiKey: \"sk-key-123\""), "{out}");
+        // Erneut mit neuem Schlüssel: nur ein Block, alter Schlüssel weg
+        let out2 = super::minimax_config_text(&out, Some("sk-key-456"));
+        assert_eq!(out2.matches("minimaxModelSource:").count(), 1);
+        assert_eq!(out2.matches("apiKey:").count(), 1);
+        assert!(out2.contains("sk-key-456") && !out2.contains("sk-key-123"));
+        assert!(out2.contains("permissionMode: auto"));
+        // Anmeldung im CLI: eigener Block verschwindet, eigene Einstellungen bleiben
+        let back = super::minimax_config_text(&out2, None);
+        assert!(!back.contains("nrzx:minimax") && !back.contains("sk-key-456"), "{back}");
+        assert!(back.contains("defaultModel: minimax/MiniMax-M4") && back.contains("permissionMode: auto"));
     }
 
     #[test]

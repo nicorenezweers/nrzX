@@ -1,11 +1,11 @@
 //! Eigene, schlichte Icons der Agenten als SVG (keine Markenlogos, sondern erkennbare Formen
 //! und Farben): Claude orangefarbener Stern, Codex Spirale, Gemini blauer Funke, OpenCode
-//! Klammern, Kilo „K“, Grok ein X.
+//! Klammern, Kilo „K“, Grok ein X, MiniMax ein M auf Magenta.
 
 use dioxus::prelude::*;
 use nrzx_shared::AgentKind;
 
-/// Icon eines Agenten (Claude, Codex, Gemini, OpenCode, Kilo, Grok).
+/// Icon eines Agenten (Claude, Codex, Gemini, OpenCode, Kilo, Grok, MiniMax).
 #[component]
 pub fn AgentIcon(kind: AgentKind, #[props(default = 16)] size: u32) -> Element {
     let title = kind.name();
@@ -63,6 +63,7 @@ pub fn AgentIcon(kind: AgentKind, #[props(default = 16)] size: u32) -> Element {
                 circle { cx: "19", cy: "4.5", r: "0.6", fill: "currentColor" }
             }
         },
+        AgentKind::Minimax => rsx! { MiniMaxIcon { size } },
     }
 }
 
@@ -135,6 +136,7 @@ pub fn ModelIcon(id: String, kind: AgentKind, #[props(default = 16)] size: u32) 
         "x-ai" | "xai" => Some(AgentKind::Grok),
         "kilo" => Some(AgentKind::Kilo),
         "opencode" => Some(AgentKind::Opencode),
+        "minimax" => Some(AgentKind::Minimax),
         _ => None,
     };
     if let Some(k) = agent {
@@ -142,9 +144,6 @@ pub fn ModelIcon(id: String, kind: AgentKind, #[props(default = 16)] size: u32) 
     }
     if p == "openrouter" {
         return rsx! { OpenRouterIcon { size } };
-    }
-    if p == "minimax" {
-        return rsx! { MiniMaxIcon { size } };
     }
     let (bg, text) = match p.as_str() {
         "meta-llama" | "meta" => ("#0866ff", "M"),

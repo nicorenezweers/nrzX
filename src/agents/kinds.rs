@@ -50,7 +50,7 @@ const PROVIDER_KEYS: &[&str] = &[
     "MISTRAL_API_KEY",
 ];
 
-pub static SPECS: [Spec; 6] = [
+pub static SPECS: [Spec; 7] = [
     Spec {
         kind: AgentKind::Claude,
         programs: &["claude"],
@@ -166,11 +166,6 @@ pub static SPECS: [Spec; 6] = [
             ("anthropic/claude-opus-5-5", "Claude Opus 5.5"),
             ("openai/gpt-6.1-sol", "GPT-6.1 Sol"),
             ("google/gemini-3-pro-preview", "Gemini 3 Pro"),
-            // MiniMax-API: die vollständige Liste holt nrzX mit einem MiniMax-Schlüssel
-            ("minimax/MiniMax-M4", "MiniMax M4"),
-            ("minimax/MiniMax-M4-Highspeed", "MiniMax M4 Highspeed"),
-            ("minimax/MiniMax-M3.1-Flash", "MiniMax M3.1 Flash"),
-            ("minimax/MiniMax-M3", "MiniMax M3"),
         ],
         efforts: &["low", "medium", "high", "max"],
         auth: &[
@@ -185,12 +180,6 @@ pub static SPECS: [Spec; 6] = [
                 label: "OpenRouter (alle Modelle)",
                 env_vars: &["OPENROUTER_API_KEY"],
                 hint: "Schlüssel von openrouter.ai (Settings → Keys). nrzX holt dann die vollständige Modellliste von OpenRouter und zeigt sie in der Auswahl.",
-            },
-            AuthSpec {
-                key: "minimax",
-                label: "MiniMax (alle Modelle)",
-                env_vars: &["MINIMAX_API_KEY"],
-                hint: "Schlüssel aus der MiniMax-Plattform (platform.minimax.io → API Keys). nrzX holt dann die vollständige Modellliste der MiniMax-API und zeigt sie in der Auswahl.",
             },
             AuthSpec {
                 key: "api_key",
@@ -264,6 +253,35 @@ pub static SPECS: [Spec; 6] = [
         login_help: "Im Terminal erscheinen ein Link und ein Geräte-Code. Öffne den Link im Browser und bestätige dort genau diesen Code. Das Terminal meldet danach die Anmeldung. Den Code nicht ins Terminal eintippen.",
         supports_resume: true,
     },
+    Spec {
+        kind: AgentKind::Minimax,
+        programs: &["mcode"],
+        package: "@minimax-ai/code",
+        models: &[
+            ("MiniMax-M4", "MiniMax M4"),
+            ("MiniMax-M4-Highspeed", "MiniMax M4 Highspeed"),
+            ("MiniMax-M3.1-Flash", "MiniMax M3.1 Flash"),
+            ("MiniMax-M3", "MiniMax M3"),
+        ],
+        efforts: &["low", "medium", "high", "xhigh", "max"],
+        auth: &[
+            AuthSpec {
+                key: "api_key",
+                label: "API-Schlüssel (MiniMax)",
+                env_vars: &["MINIMAX_API_KEY"],
+                hint: "Schlüssel aus der MiniMax-Plattform (platform.minimax.io → API Keys). nrzX holt damit die Modellliste und zeigt die 5-Stunden- und Wochen-Limits.",
+            },
+            AuthSpec {
+                key: "login",
+                label: "MiniMax-Konto (Token Plan, Anmeldung im CLI)",
+                env_vars: &[],
+                hint: "Token-Plan-Konto: im Terminal mit „mcode login --region global“ anmelden.",
+            },
+        ],
+        login_command: "mcode login --region global",
+        login_help: "Im Terminal erscheint ein Link (Browser öffnet sich automatisch). Melde dich mit deinem MiniMax-Konto an, bestätige die Anmeldung und schließe das Terminal danach.",
+        supports_resume: true,
+    },
 ];
 
 pub fn spec(kind: AgentKind) -> &'static Spec {
@@ -305,15 +323,15 @@ impl Spec {
 #[get("/agents")]
 async fn list(state: &State<AppState>, user: CurrentUser) -> AppResult<Json<Vec<AgentInfo>>> {
     let all = accounts::list_for(state, user.id()).await?;
-    // OpenCode-Konten mit OpenRouter bzw. MiniMax: die vollständigen Modelllisten der Anbieter
-    // statt der Vorschläge.
+    // OpenCode-Konten mit OpenRouter bzw. MiniMax-Konten: die vollständigen Modelllisten der
+    // Anbieter statt der Vorschläge.
     let openrouter_models = match accounts::openrouter_for(state, user.id()).await? {
         Some(acc) => super::openrouter::models(&acc.secret).await,
         None => Vec::new(),
     };
-    let minimax_models = match accounts::minimax_for(state, user.id()).await? {
-        Some(acc) => super::minimax::models(&acc.secret).await,
-        None => Vec::new(),
+    let minimax_models = match accounts::default_for(state, user.id(), AgentKind::Minimax).await? {
+        Some(acc) if acc.auth_kind != "login" && !acc.secret.trim().is_empty() => super::minimax::models(&acc.secret).await,
+        _ => Vec::new(),
     };
     let mut out = Vec::new();
     for s in SPECS.iter() {
@@ -322,11 +340,10 @@ async fn list(state: &State<AppState>, user: CurrentUser) -> AppResult<Json<Vec<
             Some((p, _)) => tools::version_of(state, p).await,
             None => String::new(),
         };
-        let models = if s.kind == AgentKind::Opencode && (!openrouter_models.is_empty() || !minimax_models.is_empty()) {
-            let mut list = Vec::new();
-            list.extend(openrouter_models.iter().cloned());
-            list.extend(minimax_models.iter().cloned());
-            list
+        let models = if s.kind == AgentKind::Minimax && !minimax_models.is_empty() {
+            minimax_models.clone()
+        } else if s.kind == AgentKind::Opencode && !openrouter_models.is_empty() {
+            openrouter_models.clone()
         } else {
             s.builtin_models()
         };
@@ -357,27 +374,32 @@ async fn models(state: &State<AppState>, user: CurrentUser, kind: &str, account:
     let kind = AgentKind::parse(kind).ok_or(AppError::NotFound)?;
     let s = spec(kind);
     let builtin = ModelList { models: s.builtin_models(), source: "builtin".into() };
-    let Some((bin, _)) = tools::find_agent(state, kind) else {
-        return Ok(Json(builtin));
-    };
     let acc = match account {
         Some(id) => Some(accounts::get_row(state, user.id(), id).await?),
         None => accounts::default_for(state, user.id(), kind).await?,
     };
-    // OpenRouter und MiniMax: alle Modelle direkt vom Anbieter, mit `openrouter/`- bzw.
-    // `minimax/`-Präfix für OpenCode.
+    // MiniMax: alle Modelle direkt von der MiniMax-API (auch ohne installiertes CLI anzeigbar).
+    if kind == AgentKind::Minimax {
+        if let Some(acc) = &acc {
+            if acc.auth_kind != "login" && !acc.secret.trim().is_empty() {
+                let list = super::minimax::models(&acc.secret).await;
+                if !list.is_empty() {
+                    return Ok(Json(ModelList { models: list, source: "minimax".into() }));
+                }
+            }
+        }
+        return Ok(Json(builtin));
+    }
+    let Some((bin, _)) = tools::find_agent(state, kind) else {
+        return Ok(Json(builtin));
+    };
+    // OpenRouter: alle Modelle direkt vom Anbieter, mit `openrouter/`-Präfix für OpenCode.
     if kind == AgentKind::Opencode {
         if let Some(acc) = &acc {
             if accounts::uses_openrouter(acc) {
                 let list = super::openrouter::models(&acc.secret).await;
                 if !list.is_empty() {
                     return Ok(Json(ModelList { models: list, source: "openrouter".into() }));
-                }
-            }
-            if accounts::uses_minimax(acc) {
-                let list = super::minimax::models(&acc.secret).await;
-                if !list.is_empty() {
-                    return Ok(Json(ModelList { models: list, source: "minimax".into() }));
                 }
             }
         }

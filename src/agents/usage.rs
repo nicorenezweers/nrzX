@@ -11,6 +11,8 @@
 //!   Das ist dieselbe Abfrage wie `/usage` im CLI. Ein API-Schlüssel allein meldet das nicht.
 //!   Abgelaufene Tokens erneuert nrzX nicht – das CLI rotiert sie, ein zweites Erneuern
 //!   würde die Anmeldung ungültig machen.
+//! * MiniMax Code: `GET https://api.minimax.io/backend/account/token_plan/remains_percent`
+//!   mit dem M-Plan-API-Schlüssel des Kontos (5-Stunden-Fenster und Woche).
 //!
 //! Gemini CLI, OpenCode und Kilo Code melden keine Limits – dort zählt nrzX Läufe,
 //! Tokens und Kosten selbst. Abfragen beim Anbieter werden zwei Minuten zwischengespeichert.
@@ -119,6 +121,10 @@ pub(crate) async fn limits(state: &AppState, r: &AccountRow, refresh: bool) -> (
             None => (Vec::new(), String::new(), "Noch keine Limits – Codex meldet sie nach dem ersten Lauf.".to_string(), None),
         },
         AgentKind::Grok => match grok_limits(&home, r).await {
+            Ok(l) => (l, "api".to_string(), String::new(), Some(now())),
+            Err(e) => (Vec::new(), String::new(), e, None),
+        },
+        AgentKind::Minimax => match minimax_limits(r).await {
             Ok(l) => (l, "api".to_string(), String::new(), Some(now())),
             Err(e) => (Vec::new(), String::new(), e, None),
         },
@@ -305,6 +311,17 @@ fn parse_codex(rl: &Value, at: i64) -> Vec<UsageLimit> {
         out.push(UsageLimit { key: key.into(), label, used_percent: used.clamp(0.0, 100.0), resets_at });
     }
     out
+}
+
+// ------------------------------------------------------------------ MiniMax Code
+
+/// Limits des M-Plans: 5 Stunden und Woche. Die Token-Plan-Anmeldung im CLI liefert diese
+/// Abfrage nicht – dafür braucht es einen API-Schlüssel (M Plan).
+async fn minimax_limits(r: &AccountRow) -> Result<Vec<UsageLimit>, String> {
+    if r.auth_kind == "login" {
+        return Err("Limits brauchen einen MiniMax-API-Schlüssel (M Plan) im Konto.".into());
+    }
+    super::minimax::limits(&r.secret).await
 }
 
 // ------------------------------------------------------------------ Grok CLI

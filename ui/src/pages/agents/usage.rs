@@ -106,6 +106,7 @@ fn agent_color(kind: AgentKind) -> &'static str {
         AgentKind::Opencode => "#c98500",
         AgentKind::Kilo => "#d55181",
         AgentKind::Grok => "#9085e9",
+        AgentKind::Minimax => "#e2167e",
     }
 }
 

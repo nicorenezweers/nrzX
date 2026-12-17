@@ -33,7 +33,7 @@ async fn pick(state: &AppState, user_id: i64, s: &VoiceSettings) -> AppResult<ru
     if let Some(agent) = s.agent {
         return Ok(runs::SidePick { agent, account_id: s.account_id, model: s.model.clone(), effort: String::new() });
     }
-    for kind in [AgentKind::Claude, AgentKind::Codex, AgentKind::Gemini, AgentKind::Opencode, AgentKind::Kilo, AgentKind::Grok] {
+    for kind in [AgentKind::Claude, AgentKind::Codex, AgentKind::Gemini, AgentKind::Opencode, AgentKind::Kilo, AgentKind::Grok, AgentKind::Minimax] {
         if tools::find_agent(state, kind).is_some() && accounts::default_for(state, user_id, kind).await?.is_some() {
             return Ok(runs::SidePick { agent: kind, account_id: None, model: String::new(), effort: String::new() });
         }
@@ -45,6 +45,7 @@ async fn pick(state: &AppState, user_id: i64, s: &VoiceSettings) -> AppResult<ru
 pub fn fast_model(kind: AgentKind) -> &'static str {
     match kind {
         AgentKind::Claude => "haiku",
+        AgentKind::Minimax => "MiniMax-M3.1-Flash",
         _ => "",
     }
 }

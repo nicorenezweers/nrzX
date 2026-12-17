@@ -7,6 +7,7 @@
 //! * Gemini CLI: `--output-format stream-json` (init, message, tool_use, tool_result, result)
 //! * OpenCode / Kilo: `run --format json` (step_start, text, tool_use, step_finish, error)
 //! * Grok CLI: `--output-format streaming-json` (thought, text, tool_call, usage, end)
+//! * MiniMax Code: `exec --output-format stream-json` (session.started, item.*, turn.completed, exec.completed)
 
 use nrzx_shared::agents::EditDiff;
 use nrzx_shared::AgentKind;
@@ -51,11 +52,27 @@ pub struct Parser {
     session_sent: bool,
     /// Aufeinanderfolgende Denk-Stücke von Grok, bis ein anderes Ereignis kommt
     grok_thought: String,
+    /// MiniMax: gesammelter Denk-Text bis zum Ende des Denk-Elements
+    mm_thought: String,
+    /// MiniMax: Denk-Elemente, von denen schon Stücke kamen
+    mm_reason_seen: std::collections::HashSet<String>,
+    /// MiniMax: gerade offene Werkzeugaufrufe
+    mm_tools: std::collections::HashSet<String>,
+    /// MiniMax: Abschluss schon gemeldet
+    mm_result_sent: bool,
 }
 
 impl Parser {
     pub fn new(kind: AgentKind) -> Self {
-        Parser { kind, session_sent: false, grok_thought: String::new() }
+        Parser {
+            kind,
+            session_sent: false,
+            grok_thought: String::new(),
+            mm_thought: String::new(),
+            mm_reason_seen: std::collections::HashSet::new(),
+            mm_tools: std::collections::HashSet::new(),
+            mm_result_sent: false,
+        }
     }
 
     /// Eine Zeile der Standardausgabe.
@@ -76,6 +93,7 @@ impl Parser {
             AgentKind::Gemini => gemini(&v),
             AgentKind::Opencode | AgentKind::Kilo => opencode(&v),
             AgentKind::Grok => grok(&v),
+            AgentKind::Minimax => self.minimax(&v),
         };
         if self.kind == AgentKind::Grok {
             out = self.coalesce_grok(out);
@@ -116,6 +134,156 @@ impl Parser {
             }
         }
         out
+    }
+    /// MiniMax Code (`exec --output-format stream-json`): Ereignisse mit `schemaVersion: 1`,
+    /// `item.started|item.updated|item.completed` für Antwort, Denken und Werkzeuge,
+    /// `turn.completed` mit Verbrauch, `turn.failed`/`exec.completed` am Ende.
+    fn minimax(&mut self, v: &Value) -> Vec<Ev> {
+        let mut out = Vec::new();
+        let ty = v["type"].as_str().unwrap_or("");
+        let sid = v["sessionId"].as_str().unwrap_or("");
+        if matches!(ty, "session.started" | "session.resumed") && !sid.is_empty() {
+            out.push(Ev::Session(sid.to_string()));
+        }
+        if !matches!(ty, "item.started" | "item.updated" | "item.completed") {
+            self.flush_mm_thought(&mut out);
+        }
+        match ty {
+            "item.started" | "item.updated" | "item.completed" => {
+                let item = &v["item"];
+                let id = s(&item["id"]);
+                match item["type"].as_str().unwrap_or("") {
+                    "agent_message" => {
+                        self.flush_mm_thought(&mut out);
+                        let delta = s(&item["contentDelta"]);
+                        if !delta.is_empty() {
+                            out.push(Ev::TextDelta(delta));
+                        } else if ty != "item.completed" {
+                            let c = s(&item["content"]);
+                            if !c.is_empty() {
+                                out.push(Ev::TextDelta(c));
+                            }
+                        }
+                        if ty == "item.completed" {
+                            let content = s(&item["content"]);
+                            if !content.is_empty() {
+                                out.push(Ev::Text(content));
+                            }
+                        }
+                    }
+                    "reasoning" => {
+                        let delta = s(&item["contentDelta"]);
+                        if !delta.is_empty() {
+                            self.mm_reason_seen.insert(id.clone());
+                            self.mm_thought.push_str(&delta);
+                        } else if ty != "item.completed" {
+                            let c = s(&item["content"]);
+                            if !c.is_empty() {
+                                self.mm_reason_seen.insert(id.clone());
+                                self.mm_thought.push_str(&c);
+                            }
+                        }
+                        if ty == "item.completed" && !self.mm_reason_seen.remove(&id) {
+                            let c = s(&item["content"]);
+                            if !c.is_empty() {
+                                self.mm_thought.push_str(&c);
+                            }
+                        }
+                    }
+                    "tool_call" => {
+                        self.flush_mm_thought(&mut out);
+                        let tc = &item["toolCall"];
+                        let tid = {
+                            let x = s(&tc["id"]);
+                            if x.is_empty() {
+                                id.clone()
+                            } else {
+                                x
+                            }
+                        };
+                        let name = s(&tc["name"]);
+                        let input = tc.get("input").filter(|v| !v.is_null()).cloned().unwrap_or_else(|| serde_json::json!({}));
+                        let status = s(&tc["status"]);
+                        if ty == "item.started" || !self.mm_tools.contains(&tid) {
+                            out.push(Ev::CloseText);
+                            out.push(Ev::ToolStart { id: tid.clone(), name: name.clone(), input: input.clone() });
+                            self.mm_tools.insert(tid.clone());
+                        } else if input.as_object().is_some_and(|o| !o.is_empty()) {
+                            out.push(Ev::ToolUpdate { id: tid.clone(), input: input.clone() });
+                        }
+                        if ty == "item.completed" {
+                            let err = (!tc["error"].is_null() && tc["error"].as_str().map(|x| !x.is_empty()).unwrap_or(true))
+                                || matches!(status.as_str(), "failed" | "error" | "cancelled" | "canceled");
+                            let output = if !tc["error"].is_null() { content_text(&tc["error"]) } else { content_text(&tc["output"]) };
+                            out.push(Ev::ToolEnd { id: tid.clone(), output, error: err });
+                            self.mm_tools.remove(&tid);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            "turn.completed" => {
+                out.push(Ev::CloseText);
+                if let Some(u) = v.get("usage").filter(|u| u.is_object()) {
+                    // reasoningTokens sind in outputTokens enthalten; Eingabe zählt Cache mit
+                    let cache_read = u["cacheReadTokens"].as_i64().unwrap_or(0);
+                    let cache_write = u["cacheWriteTokens"].as_i64().unwrap_or(0);
+                    let reasoning = u["reasoningTokens"].as_i64().unwrap_or(0);
+                    let input = u["inputTokens"].as_i64().unwrap_or(0) + cache_read + cache_write;
+                    let output = u["outputTokens"].as_i64().unwrap_or(0);
+                    out.push(Ev::UsageTotal { input, output, cost: 0.0, cache_read, cache_write, reasoning });
+                }
+            }
+            "turn.failed" => {
+                if !self.mm_result_sent {
+                    self.mm_result_sent = true;
+                    let status = s(&v["status"]);
+                    let msg = s(&v["error"]["message"]);
+                    let msg = if msg.trim().is_empty() {
+                        format!("MiniMax-Lauf fehlgeschlagen ({}).", if status.is_empty() { "Fehler" } else { &status })
+                    } else {
+                        msg.trim().to_string()
+                    };
+                    out.push(Ev::Result { error: true, text: msg });
+                }
+            }
+            "exec.completed" => {
+                if !self.mm_result_sent {
+                    self.mm_result_sent = true;
+                    let res = &v["result"];
+                    let status = s(&res["status"]);
+                    if status == "succeeded" {
+                        let text = if res["output"].is_null() { String::new() } else { content_text(&res["output"]) };
+                        out.push(Ev::Result { error: false, text });
+                    } else {
+                        let msg = s(&res["error"]["message"]);
+                        let msg = if msg.trim().is_empty() {
+                            format!(
+                                "MiniMax-Lauf beendet: {}.",
+                                match status.as_str() {
+                                    "timeout" => "Zeitüberschreitung",
+                                    "cancelled" => "abgebrochen",
+                                    "limit_exceeded" => "Limit erreicht",
+                                    _ => "fehlgeschlagen",
+                                }
+                            )
+                        } else {
+                            msg.trim().to_string()
+                        };
+                        out.push(Ev::Result { error: true, text: msg });
+                    }
+                }
+            }
+            _ => {}
+        }
+        out
+    }
+
+    fn flush_mm_thought(&mut self, out: &mut Vec<Ev>) {
+        let t = std::mem::take(&mut self.mm_thought);
+        if !t.is_empty() {
+            out.push(Ev::Thinking(t));
+        }
     }
 }
 
@@ -892,5 +1060,35 @@ mod tests {
         let mut old = Parser::new(AgentKind::Grok);
         let ev = old.line(r#"{"role":"assistant","content":"Error: Live search is deprecated"}"#);
         assert_eq!(ev, vec![Ev::Error("Live search is deprecated".into())]);
+    }
+
+    #[test]
+    fn minimax_stream_json() {
+        let mut p = Parser::new(AgentKind::Minimax);
+        let ev = p.line(r#"{"schemaVersion":1,"sessionId":"mm1","type":"session.started"}"#);
+        assert_eq!(ev, vec![Ev::Session("mm1".into())]);
+        assert!(p.line(r#"{"schemaVersion":1,"sessionId":"mm1","type":"item.started","item":{"id":"r1","type":"reasoning","contentDelta":"Erst "}}"#).is_empty());
+        assert!(p.line(r#"{"schemaVersion":1,"sessionId":"mm1","type":"item.updated","item":{"id":"r1","type":"reasoning","contentDelta":"planen."}}"#).is_empty());
+        // Denkblock kommt gesammelt, sobald Antwort beginnt
+        let ev = p.line(r#"{"schemaVersion":1,"sessionId":"mm1","type":"item.completed","item":{"id":"r1","type":"reasoning","content":"Erst planen."}}"#);
+        assert!(ev.is_empty());
+        let ev = p.line(r#"{"schemaVersion":1,"sessionId":"mm1","type":"item.updated","item":{"id":"m1","type":"agent_message","contentDelta":"Hallo "}}"#);
+        assert_eq!(ev, vec![Ev::Thinking("Erst planen.".into()), Ev::TextDelta("Hallo ".into())]);
+        let ev = p.line(r#"{"schemaVersion":1,"sessionId":"mm1","type":"item.completed","item":{"id":"m1","type":"agent_message","content":"Hallo Welt"}}"#);
+        assert_eq!(ev, vec![Ev::Text("Hallo Welt".into())]);
+        let ev = p.line(r#"{"schemaVersion":1,"sessionId":"mm1","type":"item.started","item":{"id":"c1","type":"tool_call","toolCall":{"id":"c1","name":"bash","status":"in_progress","input":{"command":"ls"}}}}"#);
+        assert_eq!(ev[0], Ev::CloseText);
+        assert!(matches!(&ev[1], Ev::ToolStart { id, name, .. } if id == "c1" && name == "bash"));
+        let ev = p.line(r#"{"schemaVersion":1,"sessionId":"mm1","type":"item.completed","item":{"id":"c1","type":"tool_call","toolCall":{"id":"c1","name":"bash","status":"completed","input":{"command":"ls"},"output":"a\n"}}}"#);
+        assert!(ev.contains(&Ev::ToolEnd { id: "c1".into(), output: "a\n".into(), error: false }));
+        let ev = p.line(r#"{"schemaVersion":1,"sessionId":"mm1","type":"turn.completed","usage":{"inputTokens":40,"outputTokens":15,"reasoningTokens":5,"cacheReadTokens":10,"cacheWriteTokens":2}}"#);
+        assert!(ev.contains(&Ev::UsageTotal { input: 52, output: 15, cost: 0.0, cache_read: 10, cache_write: 2, reasoning: 5 }));
+        let ev = p.line(r#"{"schemaVersion":1,"sessionId":"mm1","type":"exec.completed","result":{"status":"succeeded","output":"Hallo Welt"}}"#);
+        assert_eq!(ev, vec![Ev::Result { error: false, text: "Hallo Welt".into() }]);
+        // Fehler kommt nur einmal
+        let mut f = Parser::new(AgentKind::Minimax);
+        let ev = f.line(r#"{"schemaVersion":1,"sessionId":"mm2","type":"turn.failed","status":"failed","error":{"message":"Kein Guthaben"}}"#);
+        assert_eq!(ev, vec![Ev::Result { error: true, text: "Kein Guthaben".into() }]);
+        assert!(f.line(r#"{"schemaVersion":1,"sessionId":"mm2","type":"exec.completed","result":{"status":"failed","error":{"message":"Kein Guthaben"}}}"#).is_empty());
     }
 }

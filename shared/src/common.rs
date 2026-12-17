@@ -216,16 +216,19 @@ pub enum AgentKind {
     Kilo,
     /// Grok CLI (xAI), Programm `grok`
     Grok,
+    /// MiniMax Code CLI, Programm `mcode`
+    Minimax,
 }
 
 impl AgentKind {
-    pub const ALL: [AgentKind; 6] = [
+    pub const ALL: [AgentKind; 7] = [
         AgentKind::Claude,
         AgentKind::Codex,
         AgentKind::Gemini,
         AgentKind::Opencode,
         AgentKind::Kilo,
         AgentKind::Grok,
+        AgentKind::Minimax,
     ];
 
     /// Anzeigename, z. B. "Claude Code".
@@ -237,6 +240,7 @@ impl AgentKind {
             AgentKind::Opencode => "OpenCode",
             AgentKind::Kilo => "Kilo Code",
             AgentKind::Grok => "Grok CLI",
+            AgentKind::Minimax => "MiniMax Code",
         }
     }
 
@@ -249,6 +253,7 @@ impl AgentKind {
             AgentKind::Opencode => "opencode",
             AgentKind::Kilo => "kilo",
             AgentKind::Grok => "grok",
+            AgentKind::Minimax => "minimax",
         }
     }
 

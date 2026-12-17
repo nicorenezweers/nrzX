@@ -92,6 +92,37 @@ printf '%s\n' '{"type":"item.completed","item":{"id":"item_2","type":"agent_mess
 printf '%s\n' '{"type":"turn.completed","usage":{"input_tokens":50,"cached_input_tokens":0,"output_tokens":10}}'
 "#;
 
+const FAKE_MCODE: &str = r##"#!/bin/sh
+# Nachgeahmtes MiniMax Code CLI (Test): stream-json wie `mcode exec --output-format stream-json`
+case "$1" in
+  --version) echo "mcode 0.8.5"; exit 0 ;;
+esac
+printf '%s\n' "$@" > "$HOME/last-args"
+env > "$HOME/last-env"
+PROMPT=$(cat)
+printf '%s' "$PROMPT" > "$HOME/last-prompt"
+cp "$MINIMAX_DATA_DIR/config.yaml" "$HOME/last-minimax-config.yaml" 2>/dev/null
+cp "$MINIMAX_DATA_DIR/mcp.json" "$HOME/last-minimax-mcp.json" 2>/dev/null
+SID="mm-session-1"
+prev=""
+for a in "$@"; do
+  [ "$prev" = "--session" ] && SID="$a"
+  prev="$a"
+done
+printf '%s\n' '{"schemaVersion":1,"runId":"r1","sessionId":"'"$SID"'","turnId":"t1","type":"exec.started"}'
+printf '%s\n' '{"schemaVersion":1,"runId":"r1","sessionId":"'"$SID"'","turnId":"t1","type":"session.started"}'
+printf '%s\n' '{"schemaVersion":1,"runId":"r1","sessionId":"'"$SID"'","turnId":"t1","type":"turn.started"}'
+printf '%s\n' '{"schemaVersion":1,"runId":"r1","sessionId":"'"$SID"'","turnId":"t1","type":"item.started","item":{"id":"r1","type":"reasoning","contentDelta":"Erst planen."}}'
+printf '%s\n' '{"schemaVersion":1,"runId":"r1","sessionId":"'"$SID"'","turnId":"t1","type":"item.completed","item":{"id":"r1","type":"reasoning","content":"Erst planen."}}'
+printf '%s\n' '{"schemaVersion":1,"runId":"r1","sessionId":"'"$SID"'","turnId":"t1","type":"item.updated","item":{"id":"m1","type":"agent_message","contentDelta":"Hallo "}}'
+printf '%s\n' '{"schemaVersion":1,"runId":"r1","sessionId":"'"$SID"'","turnId":"t1","type":"item.updated","item":{"id":"m1","type":"agent_message","contentDelta":"Welt"}}'
+printf '%s\n' '{"schemaVersion":1,"runId":"r1","sessionId":"'"$SID"'","turnId":"t1","type":"item.completed","item":{"id":"m1","type":"agent_message","content":"Hallo Welt"}}'
+printf '%s\n' '{"schemaVersion":1,"runId":"r1","sessionId":"'"$SID"'","turnId":"t1","type":"item.started","item":{"id":"call1","type":"tool_call","toolCall":{"id":"call1","name":"read","status":"in_progress","input":{"path":"README.md"}}}}'
+printf '%s\n' '{"schemaVersion":1,"runId":"r1","sessionId":"'"$SID"'","turnId":"t1","type":"item.completed","item":{"id":"call1","type":"tool_call","toolCall":{"id":"call1","name":"read","status":"completed","input":{"path":"README.md"},"output":"# nrzX"}}}'
+printf '%s\n' '{"schemaVersion":1,"runId":"r1","sessionId":"'"$SID"'","turnId":"t1","type":"turn.completed","usage":{"inputTokens":40,"outputTokens":15,"reasoningTokens":5,"cacheReadTokens":10,"cacheWriteTokens":2},"durationMs":5}'
+printf '%s\n' '{"schemaVersion":1,"runId":"r1","sessionId":"'"$SID"'","turnId":"t1","type":"exec.completed","result":{"status":"succeeded","output":"Hallo Welt","durationMs":5}}'
+"##;
+
 fn install_fake(t: &TestApp, program: &str, script: &str) {
     use std::os::unix::fs::PermissionsExt;
     let dir = t.state.config.tools_dir().join("npm").join("bin");
@@ -105,6 +136,7 @@ async fn setup() -> TestApp {
     let t = TestApp::new().await;
     install_fake(&t, "claude", FAKE_CLAUDE);
     install_fake(&t, "codex", FAKE_CODEX);
+    install_fake(&t, "mcode", FAKE_MCODE);
     t
 }
 
@@ -159,7 +191,7 @@ async fn agents_list_and_accounts() {
     assert!(home(&t, a1.id).join(".claude").is_dir(), "eigenes Home angelegt");
 
     let list: Vec<AgentInfo> = get(&t, &anna, "/api/v1/agents").await;
-    assert_eq!(list.len(), 6);
+    assert_eq!(list.len(), 7);
     let claude = list.iter().find(|a| a.kind == AgentKind::Claude).unwrap();
     assert!(claude.installed);
     assert_eq!(claude.version, "9.9.9");
@@ -440,7 +472,16 @@ async fn mcp_server_and_subagents() {
     let names: Vec<&str> = tools["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     assert_eq!(
         names,
-        vec!["spawn_subagents", "wait_for_subagents", "subagent_status", "stop_subagent", "open_preview", "notify_user", "ask_user"]
+        vec![
+            "spawn_subagents",
+            "wait_for_subagents",
+            "subagent_status",
+            "stop_subagent",
+            "open_preview",
+            "cleanup",
+            "notify_user",
+            "ask_user"
+        ]
     );
 
     // Zwei Subagenten mit Codex
@@ -1241,6 +1282,53 @@ async fn deep_research_paper_and_discussion() {
     assert_eq!(res.status(), Status::NotFound);
     let res = t.client.post(format!("/api/v1/threads/{}/discuss", plain.id)).private_cookie(anna.cookie.clone()).dispatch().await;
     assert_eq!(res.status(), Status::BadRequest);
+}
+
+/// MiniMax als eigener Agent: eigener Datenordner, API-Schlüssel im CLI-Format, MCP-Server,
+/// Stream-JSON mit Denken/Werkzeug/Verbrauch, Sitzung fortsetzen.
+#[rocket::async_test]
+async fn minimax_run_stream_and_resume() {
+    let t = setup().await;
+    let anna = t.user("anna", false).await;
+    let acc = account(&t, &anna, "minimax", "MiniMax", "mm-secret-1234").await;
+    assert_eq!(acc.secret_env, "MINIMAX_API_KEY");
+    let cfg = std::fs::read_to_string(home(&t, acc.id).join(".minimax/config.yaml")).unwrap();
+    assert!(cfg.contains("minimaxModelSource: minimax_api_key") && cfg.contains("\"mm-secret-1234\""), "{cfg}");
+    let s: ThreadSummary = post(&t, &anna, "/api/v1/threads", j!({"prompt": "Sag Hallo", "agent": "minimax", "model": "MiniMax-M4", "effort": "high"})).await;
+    let d = settle(&t, &anna, s.id).await;
+    assert_eq!(d.thread.status, ThreadStatus::Done, "{d:?}");
+    assert_eq!(d.session_id, "mm-session-1");
+    let run = &d.runs[0];
+    assert_eq!((run.input_tokens, run.output_tokens), (52, 15));
+    let msgs = messages(&t, &anna, s.id).await;
+    assert!(msgs.iter().any(|m| m.role == "assistant" && m.content == "Hallo Welt"), "{msgs:#?}");
+    assert!(msgs.iter().any(|m| m.role == "tool" && m.data.to_string().contains("\"think\"")), "{msgs:#?}");
+    let tool_msg = msgs
+        .iter()
+        .find(|m| m.role == "tool" && serde_json::from_value::<ToolCall>(m.data.clone()).is_ok_and(|c| c.name == "read"))
+        .expect("Werkzeug read");
+    let tool: ToolCall = serde_json::from_value(tool_msg.data.clone()).unwrap();
+    assert_eq!((tool.kind.as_str(), tool.target.as_str(), tool.output.as_str(), tool.status.as_str()), ("read", "README.md", "# nrzX", "ok"));
+
+    let args = std::fs::read_to_string(home(&t, acc.id).join("last-args")).unwrap();
+    for a in ["exec", "stream-json", "--input", "--input-format", "json", "--prompt-mode", "coding", "--permission", "full", "--model", "minimax/MiniMax-M4", "--effort", "high", "--append-system-prompt-file"] {
+        assert!(args.lines().any(|l| l == a), "fehlt {a}: {args}");
+    }
+    let env = std::fs::read_to_string(home(&t, acc.id).join("last-env")).unwrap();
+    assert!(env.contains("MINIMAX_DATA_DIR=") && env.contains("MCODE_DISABLE_TELEMETRY=1"), "{env}");
+    let prompt: Value = serde_json::from_str(&std::fs::read_to_string(home(&t, acc.id).join("last-prompt")).unwrap()).unwrap();
+    assert!(prompt["prompt"].as_str().unwrap().contains("Sag Hallo"), "{prompt}");
+    let mcp: Value = serde_json::from_str(&std::fs::read_to_string(home(&t, acc.id).join("last-minimax-mcp.json")).unwrap()).unwrap();
+    assert!(mcp["mcpServers"]["nrzx"]["url"].is_string() && mcp["mcpServers"]["nrzx"]["headers"]["Authorization"].is_string(), "{mcp}");
+    let cfg_copy = std::fs::read_to_string(home(&t, acc.id).join("last-minimax-config.yaml")).unwrap();
+    assert!(cfg_copy.contains("minimax_api_key") && cfg_copy.contains("mm-secret-1234"), "{cfg_copy}");
+
+    // Zweite Nachricht: Sitzung fortsetzen
+    let _: ThreadSummary = post(&t, &anna, &format!("/api/v1/threads/{}/messages", s.id), j!({"text": "Weiter"})).await;
+    settle(&t, &anna, s.id).await;
+    let args = std::fs::read_to_string(home(&t, acc.id).join("last-args")).unwrap();
+    let lines: Vec<&str> = args.lines().collect();
+    assert!(lines.windows(2).any(|w| w[0] == "--session" && w[1] == "mm-session-1"), "{args}");
 }
 
 /// Eine Recherche löschen: ihr Gespräch und ihr Ordner (Paper) gehen mit.

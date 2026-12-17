@@ -474,6 +474,15 @@ fn cli_args(kind: AgentKind, t: &threads::ThreadRow, dir: &Path) -> (Vec<String>
             }
             env.push(("GROK_DISABLE_AUTOUPDATER".into(), "1".into()));
         }
+        AgentKind::Minimax => {
+            if let Some(s) = session {
+                args.extend(["--session".into(), s]);
+            }
+            if let Some(m) = model {
+                let m = if m.contains('/') { m } else { format!("minimax/{m}") };
+                args.extend(["-m".into(), m]);
+            }
+        }
     }
     (args, env)
 }

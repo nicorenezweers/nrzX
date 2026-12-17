@@ -1789,8 +1789,132 @@ async fn invocation(state: &AppState, ctx: &Ctx<'_>) -> AppResult<Invocation> {
             tokio::fs::write(&prompt_path, full_prompt(ctx, with_hint, &all_paths)).await?;
             args.extend(["--prompt-file".into(), prompt_path.to_string_lossy().into_owned()]);
         }
+        AgentKind::Minimax => {
+            // Eigener Datenordner je Lauf (Verknüpfungen auf das Konto): API-Schlüssel und
+            // MCP-Server stehen nur in dieser Kopie, Sitzungen und Anmeldung bleiben im Konto.
+            let home = minimax_run_home(state, ctx).await?;
+            env.push(("MINIMAX_DATA_DIR".into(), home.to_string_lossy().into_owned()));
+            args.extend([
+                "exec".into(),
+                "--cwd".into(),
+                ctx.workdir.to_string_lossy().into_owned(),
+                "--output-format".into(),
+                "stream-json".into(),
+                "--input".into(),
+                "-".into(),
+                "--input-format".into(),
+                "json".into(),
+                "--prompt-mode".into(),
+                "coding".into(),
+                "--permission".into(),
+                if ro { "smart" } else { "full" }.into(),
+            ]);
+            if !t.model.is_empty() {
+                let model = if t.model.contains('/') { t.model.clone() } else { format!("minimax/{}", t.model) };
+                args.extend(["--model".into(), model]);
+            }
+            if let Some(e) = effort {
+                args.extend(["--effort".into(), e.into()]);
+            }
+            if let Some(sid) = &ctx.resume {
+                args.extend(["--session".into(), sid.clone()]);
+            }
+            if !ctx.hint.is_empty() {
+                let prompt_path = ctx.rundir.join("minimax-system.txt");
+                tokio::fs::write(&prompt_path, &ctx.hint).await?;
+                args.extend(["--append-system-prompt-file".into(), prompt_path.to_string_lossy().into_owned()]);
+            }
+            // Die CLI nimmt bis zu vier Anhänge als Datei-Argumente
+            for p in all_paths.iter().take(4) {
+                args.extend(["--file".into(), p.to_string_lossy().into_owned()]);
+            }
+            let prompt = full_prompt(ctx, false, &[]);
+            stdin = Some(serde_json::to_vec(&json!({ "prompt": prompt })).unwrap_or_default());
+        }
     }
     Ok(Invocation { args, stdin, env })
+}
+
+/// Eigener `MINIMAX_DATA_DIR` für diesen Lauf: Einstellungen, Sitzungen und die Anmeldung
+/// bleiben über Verknüpfungen im Konto, `config.yaml` (API-Schlüssel) und `mcp.json` stehen nur
+/// in der Kopie dieses Laufs.
+async fn minimax_run_home(state: &AppState, ctx: &Ctx<'_>) -> AppResult<PathBuf> {
+    let account = accounts::home(state, ctx.acc.id).join(".minimax");
+    let dest = ctx.rundir.join("minimax-home");
+    let base = tokio::fs::read_to_string(account.join("config.yaml")).await.unwrap_or_default();
+    let secret = (ctx.acc.auth_kind != "login").then(|| ctx.acc.secret.trim()).filter(|s| !s.is_empty());
+    let config = accounts::minimax_config_text(&base, secret);
+    let mcp = minimax_mcp_json(ctx.mcp, ctx.t.read_only);
+    let account_dir = account.clone();
+    let home = dest.clone();
+    tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+        std::fs::create_dir_all(&home)?;
+        if account_dir.is_dir() {
+            for ent in std::fs::read_dir(&account_dir)? {
+                let ent = ent?;
+                let name = ent.file_name();
+                if name == "config.yaml" || name == "mcp.json" {
+                    continue;
+                }
+                let link = home.join(&name);
+                if link.exists() {
+                    continue;
+                }
+                if let Err(e) = symlink_any(&ent.path(), &link) {
+                    tracing::warn!("MiniMax: {} nicht verknüpft ({e})", ent.path().display());
+                }
+            }
+        }
+        std::fs::write(home.join("config.yaml"), config)?;
+        std::fs::write(home.join("mcp.json"), serde_json::to_vec_pretty(&mcp).unwrap_or_default())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            for f in ["config.yaml", "mcp.json"] {
+                let _ = std::fs::set_permissions(home.join(f), std::fs::Permissions::from_mode(0o600));
+            }
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| AppError::internal(format!("MiniMax-Konfiguration: {e}")))?
+    .map_err(|e| AppError::internal(format!("MiniMax-Konfiguration: {e}")))?;
+    Ok(dest)
+}
+
+/// MCP-Server für `<datenordner>/mcp.json` der MiniMax-CLI (`{"mcpServers": {…}}`).
+fn minimax_mcp_json(mcp: &Mcp, read_only: bool) -> Value {
+    let mut servers = serde_json::Map::new();
+    if !read_only {
+        servers.insert(
+            "nrzx".into(),
+            json!({"type": "http", "url": mcp.url, "timeout": 3_600_000,
+                   "headers": {"Authorization": format!("Bearer {}", mcp.token)}}),
+        );
+        for f in mcp.direct_git() {
+            servers.insert(
+                f.name.into(),
+                json!({"type": "http", "url": f.url, "timeout": 600_000,
+                       "headers": {"Authorization": format!("Bearer {}", f.token)}}),
+            );
+        }
+        for m in &mcp.bot {
+            let v = if !m.url.is_empty() {
+                let mut v = json!({"type": "http", "url": m.url, "timeout": 3_600_000});
+                if !m.token.is_empty() {
+                    v["headers"] = json!({"Authorization": format!("Bearer {}", m.token)});
+                }
+                v
+            } else {
+                let mut parts = m.command.split_whitespace();
+                let cmd = parts.next().unwrap_or_default();
+                let args: Vec<&str> = parts.collect();
+                json!({"type": "stdio", "command": cmd, "args": args, "timeout": 3_600_000})
+            };
+            servers.insert(m.name.clone(), v);
+        }
+    }
+    json!({ "mcpServers": servers })
 }
 
 /// TOML-Zeichenkette (JSON-Escapes sind gültiges TOML).
